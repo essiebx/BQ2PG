@@ -2,10 +2,10 @@
 and instrumentation.
 """
 
-from src.monitoring.structured_logger import StructuredLogger
-from src.monitoring.metrics import MetricsCollector
-from src.monitoring.tracer import Tracer
-from src.monitoring.instrumentation import (
+from .structured_logger import StructuredLogger
+from .metrics import MetricsCollector
+from .tracer import Tracer
+from .instrumentation import (
     instrument_function,
     instrument_class,
     monitor_operation,

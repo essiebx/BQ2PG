@@ -19,11 +19,15 @@ class QualityChecker:
     def record_check(
         self,
         check_name: str,
-        passed: bool,
-        records_total: int,
-        records_valid: int,
-        records_invalid: int,
+        passed: bool = True,
+        records_total: int = 0,
+        records_valid: int = 0,
+        records_invalid: int = 0,
         issues: Optional[List[str]] = None,
+        # Alternate kwargs used by transform.py callers
+        passed_records: int = 0,
+        failed_records: int = 0,
+        metadata: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Record a quality check result.
 
@@ -34,7 +38,17 @@ class QualityChecker:
             records_valid: Number of valid records.
             records_invalid: Number of invalid records.
             issues: List of issue descriptions.
+            passed_records: Alias for records_valid (used by transform.py).
+            failed_records: Alias for records_invalid (used by transform.py).
+            metadata: Optional metadata dict.
         """
+        # Support alternate caller convention from transform.py
+        if passed_records or failed_records:
+            records_valid = records_valid or passed_records
+            records_invalid = records_invalid or failed_records
+            records_total = records_total or (records_valid + records_invalid)
+            passed = records_invalid == 0
+
         check_record = {
             "timestamp": datetime.utcnow().isoformat(),
             "check_name": check_name,
@@ -47,6 +61,7 @@ class QualityChecker:
                 if records_total > 0 else 0
             ),
             "issues": issues or [],
+            "metadata": metadata or {},
         }
 
         self.checks_history.append(check_record)

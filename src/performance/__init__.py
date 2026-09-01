@@ -1,8 +1,8 @@
 """Performance optimization module."""
 
-from src.performance.connection_pool import ConnectionPool
-from src.performance.parallel_processor import ParallelProcessor
-from src.performance.memory_optimizer import MemoryOptimizer
+from .connection_pool import ConnectionPool
+from .parallel_processor import ParallelProcessor
+from .memory_optimizer import MemoryOptimizer
 
 __all__ = [
     "ConnectionPool",

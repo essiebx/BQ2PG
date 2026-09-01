@@ -2,11 +2,11 @@
 
 Thank you for your interest in contributing to BlueQuery! This document provides guidelines for contributing to the project.
 
-## 🌟 How to Contribute
+##  How to Contribute
 
 ### Reporting Bugs
 
-1. Check if the bug has already been reported in [Issues](https://github.com/yourusername/BlueQuery/issues)
+1. Check if the bug has already been reported in [Issues](https://github.com/essiebx/BlueQuery/issues)
 2. If not, create a new issue with:
    - Clear title and description
    - Steps to reproduce
@@ -16,7 +16,7 @@ Thank you for your interest in contributing to BlueQuery! This document provides
 
 ### Suggesting Features
 
-1. Check [Discussions](https://github.com/yourusername/BlueQuery/discussions) for similar ideas
+1. Check [Discussions](https://github.com/essiebx/BlueQuery/discussions) for similar ideas
 2. Create a new discussion with:
    - Clear use case
    - Proposed solution
@@ -26,7 +26,7 @@ Thank you for your interest in contributing to BlueQuery! This document provides
 
 1. **Fork the repository**
    ```bash
-   git clone https://github.com/yourusername/BlueQuery.git
+   git clone https://github.com/essiebx/BlueQuery.git
    cd BlueQuery
    ```
 
@@ -65,7 +65,7 @@ Thank you for your interest in contributing to BlueQuery! This document provides
    git push origin feature/your-feature-name
    ```
 
-## 📋 Development Setup
+## Development Setup
 
 ### Prerequisites
 
@@ -95,7 +95,7 @@ docker-compose up -d postgres
 python api/server.py
 ```
 
-## 🧪 Testing
+## Testing
 
 ```bash
 # Run all tests
@@ -108,7 +108,7 @@ pytest --cov=src --cov=api
 pytest tests/test_api.py
 ```
 
-## 📝 Code Style
+## Code Style
 
 - Follow PEP 8
 - Use type hints where possible
@@ -135,7 +135,7 @@ def migrate_data(source: str, destination: str, limit: int = None) -> dict:
     pass
 ```
 
-## 🎯 Project Goals
+## Project Goals
 
 Keep these in mind when contributing:
 
@@ -144,7 +144,7 @@ Keep these in mind when contributing:
 3. **Open Source** - Community-driven
 4. **Reliable** - Well-tested and documented
 
-## 🚫 What We Don't Accept
+##  What We Don't Accept
 
 - Paid service dependencies
 - Overly complex features
@@ -152,7 +152,7 @@ Keep these in mind when contributing:
 - Code without tests
 - Undocumented features
 
-## 📜 Code of Conduct
+## Code of Conduct
 
 ### Our Pledge
 
@@ -169,17 +169,17 @@ We pledge to make participation in our project a harassment-free experience for 
 
 Violations can be reported to the project maintainers. All complaints will be reviewed and investigated.
 
-## 📞 Getting Help
+## Getting Help
 
-- **Questions**: [GitHub Discussions](https://github.com/yourusername/BQ2PG/discussions)
-- **Bugs**: [GitHub Issues](https://github.com/yourusername/BQ2PG/issues)
+- **Questions**: [GitHub Discussions](https://github.com/essiebx/BQ2PG/discussions)
+- **Bugs**: [GitHub Issues](https://github.com/essiebx/BQ2PG/issues)
 - **Chat**: [Discord](https://discord.gg/bq2pg) (coming soon)
 
-## 🏆 Recognition
+##  Recognition
 
 Contributors will be:
 - Listed in README.md
 - Mentioned in release notes
 - Given credit in documentation
 
-Thank you for contributing to BQ2PG! 🎉
+Thank you for contributing to BQ2PG! 

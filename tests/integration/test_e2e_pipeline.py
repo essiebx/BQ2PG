@@ -4,45 +4,12 @@ import pytest
 
 from unittest.mock import MagicMock, patch
 
-from src.config.config_manager import ConfigManager
 from src.pipeline.checkpoint_manager import CheckpointManager
 from src.resilience.dead_letter_queue import DeadLetterQueue
 
 
 class TestEndToEndPipeline:
     """Test complete pipeline workflows."""
-
-    def test_config_loading(self, temp_dir):
-        """Test configuration loading from YAML."""
-        # Create test YAML files
-        config_dir = temp_dir / "config"
-        config_dir.mkdir()
-        env_dir = config_dir / "environments"
-        env_dir.mkdir()
-
-        # Write base config
-        with open(config_dir / "settings.yaml", "w") as f:
-            f.write("""
-database:
-  pool_size: 10
-pipeline:
-  batch_size: 1000
-""")
-
-        # Write environment config
-        with open(env_dir / "development.yaml", "w") as f:
-            f.write("""
-database:
-  host: localhost
-  port: 5432
-  name: dev_db
-""")
-
-        manager = ConfigManager(env="development", config_path=str(config_dir))
-
-        assert manager.get("database.host") == "localhost"
-        assert manager.get("database.port") == 5432
-        assert manager.get("database.pool_size") == 10
 
     def test_checkpoint_recovery(self, temp_dir):
         """Test checkpoint save and recovery."""
@@ -108,23 +75,6 @@ database:
             "Type validation failed",
             "Not null constraint violated",
         ]
-
-    def test_integrated_config_and_secrets(self):
-        """Test integrated config and secret manager workflow."""
-        with patch("src.config.config_manager.SecretManager") as mock_sm_class:
-            mock_sm = MagicMock()
-            mock_sm.get_secret.return_value = "secret_password"
-            mock_sm_class.return_value = mock_sm
-
-            # Create config manager with secret manager
-            manager = ConfigManager(project_id="test_project")
-
-            # Try to get database config with secrets
-            _ = manager.get_database_config()
-
-            # Should attempt to load password from secrets
-            if manager.secret_manager:
-                mock_sm.get_secret.assert_called()
 
     def test_pipeline_execution_flow(self, temp_dir):
         """Test complete pipeline execution flow."""

@@ -44,7 +44,8 @@ class CredentialManager:
             # Check creation time
             if hasattr(secret, 'create_time'):
                 created = secret.create_time
-                age_days = (datetime.now() - created).days
+                now = datetime.now(created.tzinfo) if getattr(created, 'tzinfo', None) else datetime.now()
+                age_days = (now - created).days
                 days_until_expiry = self.rotation_days - age_days
 
                 needs_rotation = age_days > self.rotation_days

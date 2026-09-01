@@ -12,6 +12,18 @@ logs/
 .idea/
 .vscode/
 
+# Python & Project Specific
+.venv/
+checkpoints/
+dlq/
+api.pid
+*.egg-info/
+dist/
+build/
+.mypy_cache/
+.pytest_cache/
+htmlcov/
+
 # Ignore large data files
 data/*.csv
 data/*.parquet

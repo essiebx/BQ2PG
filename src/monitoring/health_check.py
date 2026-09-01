@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from datetime import datetime, timedelta
 import json
+from sqlalchemy import text
 
 from .structured_logger import StructuredLogger
 from .metrics import MetricsCollector
@@ -98,7 +99,7 @@ class DatabaseHealthChecker(HealthChecker):
 
             # Test connection
             with self.engine.connect() as conn:
-                conn.execute("SELECT 1")
+                conn.execute(text("SELECT 1"))
 
             latency = (datetime.now() - start_time).total_seconds() * 1000
 
@@ -186,6 +187,9 @@ class BigQueryHealthChecker(HealthChecker):
 class MemoryHealthChecker(HealthChecker):
     """Check memory usage health"""
 
+    def __init__(self):
+        super().__init__("memory")
+
     def check(self) -> HealthCheckResult:
         """Check memory health"""
         import psutil
@@ -248,8 +252,8 @@ class PipelineHealthChecker(HealthChecker):
 
             # Check thresholds
             health_checks = {
-                "failed_records": self.getattr(self, 'failed_records', 0),
-                "dlq_entries": self.getattr(self, 'dlq_entries', 0),
+                "failed_records": getattr(self, 'failed_records', 0),
+                "dlq_entries": getattr(self, 'dlq_entries', 0),
             }
 
             if health_checks["failed_records"] > self.max_failed_records:
@@ -287,9 +291,6 @@ class PipelineHealthChecker(HealthChecker):
                 message=f"Pipeline check failed: {str(e)}"
             )
 
-    def getattr(self, obj, attr, default=None):
-        """Safe getattr"""
-        return getattr(obj, attr, default)
 
 
 class HealthCheckManager:

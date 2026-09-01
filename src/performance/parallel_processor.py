@@ -50,25 +50,27 @@ class ParallelProcessor:
         Yields:
             ProcessingResult for each batch.
         """
+        import time as _time
+
         with concurrent.futures.ThreadPoolExecutor(
             max_workers=self.max_workers
         ) as executor:
             futures = {}
+            submit_times = {}
 
             # Submit all tasks
             for i, batch in enumerate(batches):
                 future = executor.submit(process_func, batch, **kwargs)
                 futures[future] = i
+                submit_times[future] = _time.monotonic()
 
             # Yield results as they complete
             for future in concurrent.futures.as_completed(futures):
                 batch_id = futures[future]
                 try:
-                    start_time = future._start_time
                     result = future.result(timeout=self.timeout)
                     duration = (
-                        (future._end_time - start_time) * 1000
-                        if hasattr(future, "_end_time") else 0
+                        (_time.monotonic() - submit_times[future]) * 1000
                     )
 
                     yield ProcessingResult(

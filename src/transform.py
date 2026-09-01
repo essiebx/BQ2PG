@@ -80,12 +80,12 @@ class DataTransformer:
 
                         # For numeric columns, fill with median
                         if df_clean[col].dtype in ['int64', 'float64']:
-                            df_clean[col].fillna(
-                                df_clean[col].median(), inplace=True
+                            df_clean[col] = df_clean[col].fillna(
+                                df_clean[col].median()
                             )
                         # For string columns, fill with empty string
                         elif df_clean[col].dtype == 'object':
-                            df_clean[col].fillna('', inplace=True)
+                            df_clean[col] = df_clean[col].fillna('')
 
                         structured_logger.info(
                             f"Filled nulls in {col}",
@@ -417,22 +417,24 @@ class DataTransformer:
 # Standard transformation functions
 def normalize_text(df: pd.DataFrame) -> pd.DataFrame:
     """Normalize text columns (lowercase, strip whitespace)"""
-    text_cols = df.select_dtypes(include=['object']).columns
+    result = df.copy()
+    text_cols = result.select_dtypes(include=['object']).columns
     for col in text_cols:
-        df[col] = df[col].str.lower().str.strip()
-    return df
+        result[col] = result[col].str.lower().str.strip()
+    return result
 
 
 def standardize_dates(df: pd.DataFrame) -> pd.DataFrame:
     """Standardize date columns"""
+    result = df.copy()
     date_cols = [
-        col for col in df.columns
+        col for col in result.columns
         if 'date' in col.lower() or 'time' in col.lower()
     ]
     for col in date_cols:
-        if col in df.columns:
-            df[col] = pd.to_datetime(df[col], errors='coerce')
-    return df
+        if col in result.columns:
+            result[col] = pd.to_datetime(result[col], errors='coerce')
+    return result
 
 
 def deduplicate_rows(df: pd.DataFrame) -> pd.DataFrame:
@@ -446,4 +448,4 @@ def deduplicate_rows(df: pd.DataFrame) -> pd.DataFrame:
 
 def handle_missing_values(df: pd.DataFrame) -> pd.DataFrame:
     """Handle missing values by forward filling"""
-    return df.fillna(method='ffill').fillna(method='bfill')
+    return df.ffill().bfill()

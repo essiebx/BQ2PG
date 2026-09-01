@@ -74,6 +74,11 @@ class PostgresLoader:
 
     def drop_table(self, table_name: str):
         """Drop table if exists"""
+        import re
+        if not re.match(r'^[a-zA-Z0-9_]+$', str(table_name)):
+            structured_logger.error(f"Invalid table name identifier: {table_name}")
+            return False
+
         try:
             with self.engine.begin() as conn:
                 conn.execute(text(f"DROP TABLE IF EXISTS {table_name}"))

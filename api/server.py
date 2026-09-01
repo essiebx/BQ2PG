@@ -279,16 +279,29 @@ def get_migration_logs(job_id):
     return logs, 200, {'Content-Type': 'text/plain'}
 
 
-def run_migration(job_id, config):
+def _validate_where_clause(clause):
+    """Basic validation to reject dangerous SQL patterns in WHERE clauses."""
+    if not clause:
+        return True
+    forbidden = ['drop ', 'delete ', 'insert ', 'update ', 'alter ', 'create ',
+                 'truncate ', 'exec ', 'execute ', '--', ';', 'grant ', 'revoke ']
+    lower = clause.lower().strip()
+    for pattern in forbidden:
+        if pattern in lower:
+            return False
+    return True
+
+
+def run_migration(job_id, job_config):
     """Run the actual migration (background task)"""
     try:
         log(job_id, f"Starting migration job {job_id}")
         update_status(job_id, message="Initializing components...")
         
         # Extract configuration
-        credentials = config['credentials']
-        bq_config = config['bigquery']
-        pg_config = config['postgres']
+        credentials = job_config['credentials']
+        bq_config = job_config['bigquery']
+        pg_config = job_config['postgres']
         
         # Create BigQuery client
         from google.oauth2 import service_account
@@ -311,6 +324,8 @@ def run_migration(job_id, config):
         query = f"SELECT * FROM `{table_ref}`"
         
         if bq_config.get('where_clause'):
+            if not _validate_where_clause(bq_config['where_clause']):
+                raise ValueError("WHERE clause contains forbidden SQL patterns")
             query += f" WHERE {bq_config['where_clause']}"
         
         if bq_config.get('row_limit'):

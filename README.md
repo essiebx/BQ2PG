@@ -70,17 +70,17 @@ The BlueQuery pipeline is designed for enterprise-scale migration, limited only 
 ##  5. Technical Stack
 - **Backend**: Python 3.11+, Flask (API & Web Server), `pandas` (ETL Engine).
 - **Frontend**: Vanilla HTML5, Modern CSS (Slate & Indigo Professional Theme).
-- **Database**: Google BigQuery (Source) ➡️ PostgreSQL 12-16 (Destination).
+- **Database**: Google BigQuery (Source) PostgreSQL 12-16 (Destination).
 - **Infrastructure**: `google-cloud-bigquery`, `flask-cors`, `psycopg2-binary`.
 
 ---
 
 ---
 
-## ⚡ 6. Quick Start
+##  6. Quick Start
 
 ### 6.1 Prerequisites
-- Python 3.8+
+- Python 3.11+
 - PostgreSQL 12+
 - Google Cloud Service Account JSON key
 
@@ -191,6 +191,6 @@ sudo service postgresql status
 
 ##  Support
 - **Issues**: Open a GitHub Issue
-- **Maintainer**: [Esther](https://github.com/essie-dev)
+- **Maintainer**: [Esther](https://github.com/essiebx)
 
 > **Made for high-performance data engineering.**

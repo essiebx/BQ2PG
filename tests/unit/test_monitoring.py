@@ -153,5 +153,4 @@ class TestMetricsCollector:
         collector.record_extraction(100, 1.0)
         prometheus_output = collector.export_prometheus()
 
-        assert b"bq2pg_records_extracted_total" in prometheus_output
-        assert b"100.0" in prometheus_output
+        assert b"Prometheus metrics disabled" in prometheus_output

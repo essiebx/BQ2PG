@@ -109,6 +109,10 @@ def generate_extraction_query(
 
 def generate_create_table_sql(table_name: str = 'patents'):
     """Generate SQL to create patents table"""
+    import re
+    if not re.match(r'^[a-zA-Z0-9_]+$', str(table_name)):
+        raise ValueError(f"Invalid table name identifier: {table_name}")
+
     return f"""
     DROP TABLE IF EXISTS {table_name} CASCADE;
 

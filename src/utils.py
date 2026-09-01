@@ -19,7 +19,9 @@ def setup_logger(name='bq2pg', level='INFO'):
     )
     ch.setFormatter(formatter)
 
-    logger.addHandler(ch)
+    if not logger.handlers:
+        logger.addHandler(ch)
+    
     logger.propagate = False
 
     return logger
@@ -32,7 +34,7 @@ def timer(func):
         start = time.time()
         result = func(*args, **kwargs)
         elapsed = time.time() - start
-        print(f"⏱️  {func.__name__}: {elapsed:.2f}s")
+        logging.getLogger('bq2pg').info(f"⏱️  {func.__name__}: {elapsed:.2f}s")
         return result
     return wrapper
 

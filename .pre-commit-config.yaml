@@ -21,7 +21,7 @@ repos:
     rev: 23.12.0
     hooks:
       - id: black
-        language_version: python3.13
+        language_version: python3.11
         args: ['--line-length=100']
 
   # Import sorting with isort
@@ -91,7 +91,7 @@ repos:
 
 # Configuration for specific tools
 default_language_version:
-  python: python3.13
+  python: python3.11
 
 # Skip slow checks in CI
 ci:
