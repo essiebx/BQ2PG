@@ -1,11 +1,12 @@
 """Checkpoint management for pipeline recovery."""
 
 import json
-
+import os
 import logging
+import tempfile
 from typing import Any, Dict, Optional
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -14,13 +15,9 @@ class CheckpointManager:
     """Manages pipeline checkpoints for recovery and resumption."""
 
     def __init__(self, checkpoint_dir: str = "checkpoints"):
-        """Initialize checkpoint manager.
-
-        Args:
-            checkpoint_dir: Directory to store checkpoints.
-        """
+        """Initialize checkpoint manager."""
         self.checkpoint_dir = Path(checkpoint_dir)
-        self.checkpoint_dir.mkdir(exist_ok=True)
+        self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         self.current_checkpoint: Optional[Dict[str, Any]] = None
         logger.info(
             f"Initialized checkpoint manager with directory: "
@@ -33,22 +30,13 @@ class CheckpointManager:
         checkpoint_data: Dict[str, Any],
         metadata: Optional[Dict[str, Any]] = None,
     ) -> str:
-        """Save a checkpoint for the pipeline.
-
-        Args:
-            pipeline_name: Name of the pipeline.
-            checkpoint_data: Data to checkpoint (last processed record,
-                            offset, etc.).
-            metadata: Optional metadata (e.g., duration, records processed).
-
-        Returns:
-            Checkpoint ID.
-        """
-        checkpoint_id = datetime.utcnow().strftime("%Y%m%d_%H%M%S_%f")[:-3]
+        """Atomically save a checkpoint for the pipeline."""
+        now = datetime.now(timezone.utc)
+        checkpoint_id = now.strftime("%Y%m%d_%H%M%S_%f")[:-3]
         checkpoint_info = {
             "id": checkpoint_id,
             "pipeline": pipeline_name,
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": now.isoformat(),
             "data": checkpoint_data,
             "metadata": metadata or {},
         }
@@ -58,8 +46,18 @@ class CheckpointManager:
         )
 
         try:
-            with open(checkpoint_file, "w") as f:
-                json.dump(checkpoint_info, f, indent=2, default=str)
+            fd, tmp_path = tempfile.mkstemp(
+                dir=str(self.checkpoint_dir), prefix=".tmp_cp_", suffix=".json"
+            )
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(checkpoint_info, f, indent=2, default=str)
+                os.replace(tmp_path, checkpoint_file)
+            except Exception:
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+                raise
+
             self.current_checkpoint = checkpoint_info
             logger.info(
                 f"Saved checkpoint {checkpoint_id} for {pipeline_name}"
@@ -72,22 +70,13 @@ class CheckpointManager:
     def load_checkpoint(
         self, pipeline_name: str, checkpoint_id: Optional[str] = None
     ) -> Optional[Dict[str, Any]]:
-        """Load a checkpoint for the pipeline.
-
-        Args:
-            pipeline_name: Name of the pipeline.
-            checkpoint_id: Specific checkpoint ID (latest if not specified).
-
-        Returns:
-            Checkpoint data or None if no checkpoint found.
-        """
+        """Load a checkpoint for the pipeline."""
         try:
             if checkpoint_id:
                 checkpoint_file = self.checkpoint_dir / (
                     f"checkpoint_{pipeline_name}_{checkpoint_id}.json"
                 )
             else:
-                # Find the latest checkpoint
                 checkpoints = sorted(
                     self.checkpoint_dir.glob(
                         f"checkpoint_{pipeline_name}_*.json"
@@ -103,7 +92,7 @@ class CheckpointManager:
                 logger.warning(f"Checkpoint file not found: {checkpoint_file}")
                 return None
 
-            with open(checkpoint_file) as f:
+            with open(checkpoint_file, encoding="utf-8") as f:
                 checkpoint_info = json.load(f)
             self.current_checkpoint = checkpoint_info
             logger.info(
@@ -118,14 +107,7 @@ class CheckpointManager:
     def get_recovery_point(
         self, pipeline_name: str
     ) -> Optional[Dict[str, Any]]:
-        """Get the recovery point (last checkpoint data) for a pipeline.
-
-        Args:
-            pipeline_name: Name of the pipeline.
-
-        Returns:
-            Checkpoint data or None.
-        """
+        """Get the recovery point (last checkpoint data) for a pipeline."""
         checkpoint = self.load_checkpoint(pipeline_name)
         if checkpoint:
             return checkpoint.get("data")
@@ -134,15 +116,7 @@ class CheckpointManager:
     def delete_checkpoint(
         self, pipeline_name: str, checkpoint_id: Optional[str] = None
     ) -> bool:
-        """Delete a checkpoint.
-
-        Args:
-            pipeline_name: Name of the pipeline.
-            checkpoint_id: Specific checkpoint ID (all if not specified).
-
-        Returns:
-            True if successful.
-        """
+        """Delete a checkpoint."""
         try:
             if checkpoint_id:
                 checkpoint_file = self.checkpoint_dir / (
@@ -152,8 +126,8 @@ class CheckpointManager:
                     checkpoint_file.unlink()
                     logger.info(f"Deleted checkpoint {checkpoint_id}")
                     return True
+                return False
             else:
-                # Delete all checkpoints for pipeline
                 for checkpoint_file in self.checkpoint_dir.glob(
                     f"checkpoint_{pipeline_name}_*.json"
                 ):
@@ -165,21 +139,14 @@ class CheckpointManager:
             return False
 
     def list_checkpoints(self, pipeline_name: str) -> list:
-        """List all checkpoints for a pipeline.
-
-        Args:
-            pipeline_name: Name of the pipeline.
-
-        Returns:
-            List of checkpoint information dictionaries.
-        """
+        """List all checkpoints for a pipeline."""
         checkpoints = []
         try:
             for checkpoint_file in sorted(
                 self.checkpoint_dir.glob(f"checkpoint_{pipeline_name}_*.json"),
                 reverse=True,
             ):
-                with open(checkpoint_file) as f:
+                with open(checkpoint_file, encoding="utf-8") as f:
                     checkpoint_info = json.load(f)
                     checkpoints.append({
                         "id": checkpoint_info["id"],
@@ -192,15 +159,8 @@ class CheckpointManager:
         return checkpoints
 
     def get_checkpoint_stats(self, pipeline_name: str) -> Dict[str, Any]:
-        """Get statistics about checkpoints.
-
-        Args:
-            pipeline_name: Name of the pipeline.
-
-        Returns:
-            Statistics dictionary.
-        """
-        checkpoints = list(
+        """Get statistics about checkpoints."""
+        checkpoints = sorted(
             self.checkpoint_dir.glob(f"checkpoint_{pipeline_name}_*.json")
         )
         total_size = sum(f.stat().st_size for f in checkpoints)
@@ -209,22 +169,14 @@ class CheckpointManager:
             "pipeline": pipeline_name,
             "total_checkpoints": len(checkpoints),
             "total_size_bytes": total_size,
-            "oldest": checkpoints[-1].stat().st_mtime if checkpoints else None,
-            "newest": checkpoints[0].stat().st_mtime if checkpoints else None,
+            "oldest": checkpoints[0].stat().st_mtime if checkpoints else None,
+            "newest": checkpoints[-1].stat().st_mtime if checkpoints else None,
         }
 
     def cleanup_old_checkpoints(
         self, pipeline_name: str, keep_count: int = 5
     ) -> int:
-        """Clean up old checkpoints, keeping only the most recent ones.
-
-        Args:
-            pipeline_name: Name of the pipeline.
-            keep_count: Number of recent checkpoints to keep.
-
-        Returns:
-            Number of checkpoints deleted.
-        """
+        """Clean up old checkpoints, keeping only the most recent ones."""
         try:
             checkpoints = sorted(
                 self.checkpoint_dir.glob(f"checkpoint_{pipeline_name}_*.json"),

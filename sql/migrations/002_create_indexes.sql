@@ -1,34 +1,33 @@
--- Migration: Create indexes for performance
--- Description: Creates indexes to optimize query performance
--- Created: 2024-02-01
+-- Migration: Create performance indexes for patent tables
+-- Depends on: 001_create_tables.sql
 
--- Index for main table
-CREATE INDEX IF NOT EXISTS idx_records_created_at ON records(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_records_id ON records(id);
-CREATE INDEX IF NOT EXISTS idx_records_source ON records(source);
+-- Indexes for patents_simple
+CREATE INDEX IF NOT EXISTS idx_simple_filing_date ON public.patents_simple(filing_date);
+CREATE INDEX IF NOT EXISTS idx_simple_country ON public.patents_simple(country_code);
 
--- Composite indexes for common queries
-CREATE INDEX IF NOT EXISTS idx_records_source_date ON records(source, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_records_status_created ON records(status, created_at DESC);
+-- Indexes for patents_enhanced
+CREATE INDEX IF NOT EXISTS idx_enhanced_filing_date ON public.patents_enhanced(filing_date);
+CREATE INDEX IF NOT EXISTS idx_enhanced_country ON public.patents_enhanced(country_code);
+CREATE INDEX IF NOT EXISTS idx_enhanced_publication_date ON public.patents_enhanced(publication_date);
+CREATE INDEX IF NOT EXISTS idx_enhanced_cpc ON public.patents_enhanced USING GIN(cpc_codes);
+CREATE INDEX IF NOT EXISTS idx_enhanced_inventors ON public.patents_enhanced USING GIN(inventors);
 
--- Index for foreign keys (if applicable)
--- CREATE INDEX IF NOT EXISTS idx_records_user_id ON records(user_id);
+-- Indexes for patents_large
+CREATE INDEX IF NOT EXISTS idx_large_filing_date ON public.patents_large(filing_date);
+CREATE INDEX IF NOT EXISTS idx_large_country ON public.patents_large(country_code);
+CREATE INDEX IF NOT EXISTS idx_large_cpc ON public.patents_large USING GIN(cpc_codes);
+CREATE INDEX IF NOT EXISTS idx_large_inventors ON public.patents_large USING GIN(inventors);
 
--- Partial indexes for filtered queries
-CREATE INDEX IF NOT EXISTS idx_records_active ON records(id) 
-  WHERE status = 'active';
+-- Refresh planner statistics
+ANALYZE public.patents_simple;
+ANALYZE public.patents_enhanced;
+ANALYZE public.patents_large;
 
-CREATE INDEX IF NOT EXISTS idx_records_recent ON records(id, created_at) 
-  WHERE created_at >= CURRENT_DATE - INTERVAL '30 days';
-
--- Statistics for query optimizer
-ANALYZE records;
-
--- Log the migration
-INSERT INTO schema_migrations (name, description, applied_at)
+-- Record migration
+INSERT INTO public.schema_migrations (name, description, applied_at)
 VALUES (
   '002_create_indexes',
-  'Create indexes for performance optimization',
+  'Create B-tree and GIN indexes on patent tables',
   NOW()
 )
-ON CONFLICT DO NOTHING;
+ON CONFLICT (name) DO NOTHING;

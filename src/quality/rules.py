@@ -1,11 +1,27 @@
 """Validation rules and rule sets for data quality."""
 
 import logging
+import math
+import re
 from typing import Callable, Any, Dict, List, Optional
 from dataclasses import dataclass
 from enum import Enum
+import pandas as pd
 
 logger = logging.getLogger(__name__)
+
+
+def _is_missing(value: Any) -> bool:
+    """Safely check if scalar value is None/NaN/NaT."""
+    if value is None:
+        return True
+    if isinstance(value, float) and math.isnan(value):
+        return True
+    try:
+        res = pd.isna(value)
+        return bool(res) if isinstance(res, (bool,)) or hasattr(res, "__bool__") and not hasattr(res, "__len__") else False
+    except Exception:
+        return False
 
 
 class RuleType(Enum):
@@ -31,37 +47,34 @@ class ValidationRule:
     severity: str = "error"  # "error", "warning"
 
     def validate(self, value: Any) -> tuple[bool, Optional[str]]:
-        """Validate a value against the rule.
-
-        Args:
-            value: Value to validate.
-
-        Returns:
-            Tuple of (is_valid, error_message).
-        """
+        """Validate a value against the rule."""
         if self.rule_type == RuleType.NOT_NULL:
-            if value is None or (
+            if _is_missing(value) or (
                 isinstance(value, str) and value.strip() == ""
             ):
                 return False, f"{self.error_message} (value: {value})"
             return True, None
 
         elif self.rule_type == RuleType.UNIQUE:
-            # This is handled at dataset level
             return True, None
 
         elif self.rule_type == RuleType.RANGE:
+            if _is_missing(value):
+                return True, None
             min_val, max_val = self.condition
-            if not (min_val <= value <= max_val):
-                return False, (
-                    f"{self.error_message} (value: {value}, "
-                    f"range: {min_val}-{max_val})"
-                )
+            try:
+                if not (min_val <= value <= max_val):
+                    return False, (
+                        f"{self.error_message} (value: {value}, "
+                        f"range: {min_val}-{max_val})"
+                    )
+            except TypeError as e:
+                return False, f"{self.error_message} (invalid type: {e})"
             return True, None
 
         elif self.rule_type == RuleType.PATTERN:
-            import re
-
+            if _is_missing(value):
+                return True, None
             if not re.match(self.condition, str(value)):
                 return False, (
                     f"{self.error_message} (value: {value}, "
@@ -70,7 +83,6 @@ class ValidationRule:
             return True, None
 
         elif self.rule_type == RuleType.CUSTOM:
-            # Custom validation function
             try:
                 if callable(self.condition):
                     result = self.condition(value)
@@ -87,143 +99,89 @@ class RuleSet:
     """Collection of validation rules."""
 
     def __init__(self, name: str = "default"):
-        """Initialize rule set.
-
-        Args:
-            name: Name of the rule set.
-        """
         self.name = name
         self.rules: Dict[str, List[ValidationRule]] = {}
 
     def add_rule(self, rule: ValidationRule) -> None:
-        """Add a rule to the set.
-
-        Args:
-            rule: ValidationRule to add.
-        """
         if rule.column not in self.rules:
             self.rules[rule.column] = []
         self.rules[rule.column].append(rule)
         logger.debug(f"Added rule '{rule.name}' for column '{rule.column}'")
 
     def add_not_null_rule(
-        self, column: str, error_message: str = None
+        self, column: str, error_message: Optional[str] = None
     ) -> None:
-        """Add a not-null rule.
-
-        Args:
-            column: Column name.
-            error_message: Custom error message.
-        """
         error_msg = error_message or f"Column '{column}' cannot be null"
-        rule = ValidationRule(
-            name=f"{column}_not_null",
-            rule_type=RuleType.NOT_NULL,
-            column=column,
-            condition=None,
-            error_message=error_msg,
+        self.add_rule(
+            ValidationRule(
+                name=f"{column}_not_null",
+                rule_type=RuleType.NOT_NULL,
+                column=column,
+                condition=None,
+                error_message=error_msg,
+            )
         )
-        self.add_rule(rule)
 
     def add_range_rule(
         self,
         column: str,
         min_val: float,
         max_val: float,
-        error_message: str = None
+        error_message: Optional[str] = None,
     ) -> None:
-        """Add a range validation rule.
-
-        Args:
-            column: Column name.
-            min_val: Minimum value.
-            max_val: Maximum value.
-            error_message: Custom error message.
-        """
         error_msg = error_message or (
             f"Column '{column}' must be between {min_val} and {max_val}"
         )
-        rule = ValidationRule(
-            name=f"{column}_range_{min_val}_{max_val}",
-            rule_type=RuleType.RANGE,
-            column=column,
-            condition=(min_val, max_val),
-            error_message=error_msg,
+        self.add_rule(
+            ValidationRule(
+                name=f"{column}_range_{min_val}_{max_val}",
+                rule_type=RuleType.RANGE,
+                column=column,
+                condition=(min_val, max_val),
+                error_message=error_msg,
+            )
         )
-        self.add_rule(rule)
 
     def add_pattern_rule(
-        self, column: str, pattern: str, error_message: str = None
+        self, column: str, pattern: str, error_message: Optional[str] = None
     ) -> None:
-        """Add a pattern validation rule.
-
-        Args:
-            column: Column name.
-            pattern: Regex pattern.
-            error_message: Custom error message.
-        """
         error_msg = error_message or (
             f"Column '{column}' does not match pattern '{pattern}'"
         )
-        rule = ValidationRule(
-            name=f"{column}_pattern_{pattern[:20]}",
-            rule_type=RuleType.PATTERN,
-            column=column,
-            condition=pattern,
-            error_message=error_msg,
+        self.add_rule(
+            ValidationRule(
+                name=f"{column}_pattern_{pattern[:20]}",
+                rule_type=RuleType.PATTERN,
+                column=column,
+                condition=pattern,
+                error_message=error_msg,
+            )
         )
-        self.add_rule(rule)
 
     def add_custom_rule(
         self, column: str, validator_func: Callable, error_message: str
     ) -> None:
-        """Add a custom validation rule.
-
-        Args:
-            column: Column name.
-            validator_func: Function that returns True if valid.
-            error_message: Error message if validation fails.
-        """
-        rule = ValidationRule(
-            name=f"{column}_custom_{validator_func.__name__}",
-            rule_type=RuleType.CUSTOM,
-            column=column,
-            condition=validator_func,
-            error_message=error_message,
+        self.add_rule(
+            ValidationRule(
+                name=f"{column}_custom_{validator_func.__name__}",
+                rule_type=RuleType.CUSTOM,
+                column=column,
+                condition=validator_func,
+                error_message=error_message,
+            )
         )
-        self.add_rule(rule)
 
     def get_rules_for_column(self, column: str) -> List[ValidationRule]:
-        """Get all rules for a column.
-
-        Args:
-            column: Column name.
-
-        Returns:
-            List of ValidationRules.
-        """
         return self.rules.get(column, [])
 
     def get_all_rules(self) -> List[ValidationRule]:
-        """Get all rules in the set.
-
-        Returns:
-            List of all ValidationRules.
-        """
         all_rules = []
         for rules in self.rules.values():
             all_rules.extend(rules)
         return all_rules
 
     def validate_row(self, row: Dict[str, Any]) -> tuple[bool, List[str]]:
-        """Validate a single row against all rules.
-
-        Args:
-            row: Dictionary of column -> value.
-
-        Returns:
-            Tuple of (is_valid, list_of_error_messages).
-        """
+        """Validate a single row against all rules."""
         errors = []
 
         for column, rules in self.rules.items():
@@ -234,35 +192,81 @@ class RuleSet:
             value = row[column]
             for rule in rules:
                 is_valid, error_msg = rule.validate(value)
-                if not is_valid:
+                if not is_valid and error_msg:
                     errors.append(error_msg)
 
         return len(errors) == 0, errors
 
-    def validate_dataframe(self, df) -> Dict[str, Any]:
-        """Validate a DataFrame against all rules.
+    def validate_dataframe(self, df: pd.DataFrame) -> Dict[str, Any]:
+        """Validate a DataFrame using vectorized pandas masks where possible."""
+        total = len(df)
+        if total == 0:
+            return {"valid_rows": 0, "invalid_rows": 0, "errors": []}
 
-        Args:
-            df: Pandas DataFrame.
+        invalid_mask = pd.Series(False, index=df.index)
+        row_errors: Dict[Any, List[str]] = {}
 
-        Returns:
-            Dictionary with validation results.
-        """
-        results = {
-            "valid_rows": 0,
-            "invalid_rows": 0,
-            "errors": [],
+        def _record_failures(mask: pd.Series, message: str) -> None:
+            nonlocal invalid_mask
+            if mask.any():
+                invalid_mask = invalid_mask | mask
+                for idx in df.index[mask]:
+                    row_errors.setdefault(idx, []).append(message)
+
+        for column, rules in self.rules.items():
+            if column not in df.columns:
+                _record_failures(
+                    pd.Series(True, index=df.index),
+                    f"Column '{column}' not found in DataFrame",
+                )
+                continue
+
+            series = df[column]
+            for rule in rules:
+                if rule.rule_type == RuleType.NOT_NULL:
+                    mask = series.isna()
+                    if series.dtype == "object" or pd.api.types.is_string_dtype(series):
+                        mask = mask | (series.fillna("").astype(str).str.strip() == "")
+                    _record_failures(mask, rule.error_message)
+
+                elif rule.rule_type == RuleType.UNIQUE:
+                    mask = series.duplicated(keep=False)
+                    _record_failures(mask, rule.error_message)
+
+                elif rule.rule_type == RuleType.RANGE:
+                    min_val, max_val = rule.condition
+                    num_series = pd.to_numeric(series, errors="coerce")
+                    mask = series.notna() & (
+                        num_series.isna()
+                        | (num_series < min_val)
+                        | (num_series > max_val)
+                    )
+                    _record_failures(mask, rule.error_message)
+
+                elif rule.rule_type == RuleType.PATTERN:
+                    compiled = re.compile(rule.condition)
+                    non_null_str = series.dropna().astype(str)
+                    bad_idx = non_null_str.index[~non_null_str.str.match(compiled)]
+                    if len(bad_idx) > 0:
+                        mask = pd.Series(False, index=df.index)
+                        mask.loc[bad_idx] = True
+                        _record_failures(mask, rule.error_message)
+
+                elif rule.rule_type == RuleType.CUSTOM:
+                    for idx, val in series.items():
+                        is_valid, err_msg = rule.validate(val)
+                        if not is_valid:
+                            invalid_mask.loc[idx] = True
+                            row_errors.setdefault(idx, []).append(
+                                err_msg or rule.error_message
+                            )
+
+        invalid_count = int(invalid_mask.sum())
+        errors_list = [
+            {"row": idx, "errors": errs} for idx, errs in row_errors.items()
+        ]
+        return {
+            "valid_rows": total - invalid_count,
+            "invalid_rows": invalid_count,
+            "errors": errors_list,
         }
-
-        for idx, row in df.iterrows():
-            is_valid, errors = self.validate_row(row.to_dict())
-            if is_valid:
-                results["valid_rows"] += 1
-            else:
-                results["invalid_rows"] += 1
-                results["errors"].append({
-                    "row": idx,
-                    "errors": errors,
-                })
-
-        return results

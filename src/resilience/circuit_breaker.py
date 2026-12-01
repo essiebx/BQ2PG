@@ -2,6 +2,7 @@
 
 import time
 import logging
+import threading
 from enum import Enum
 from typing import Callable, TypeVar, Any, Optional
 from functools import wraps
@@ -20,7 +21,7 @@ class CircuitState(Enum):
 
 
 class CircuitBreaker:
-    """Implements circuit breaker pattern for fault tolerance."""
+    """Thread-safe circuit breaker pattern for fault tolerance."""
 
     def __init__(
         self,
@@ -43,39 +44,30 @@ class CircuitBreaker:
         self.success_count = 0
         self.last_failure_time: Optional[float] = None
         self.state = CircuitState.CLOSED
+        self._lock = threading.Lock()
 
     def call(self, func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
-        """Execute function through circuit breaker.
-
-        Args:
-            func: Function to execute.
-            *args: Positional arguments for function.
-            **kwargs: Keyword arguments for function.
-
-        Returns:
-            Function result.
-
-        Raises:
-            Exception: Original exception or CircuitBreakerOpen.
-        """
-        self._check_circuit_state()
-
-        if self.state == CircuitState.OPEN:
-            raise CircuitBreakerOpen(
-                f"Circuit breaker is OPEN. Service unavailable. "
-                f"Try again after {self.recovery_timeout} seconds."
-            )
+        """Execute function through circuit breaker."""
+        with self._lock:
+            self._check_circuit_state()
+            if self.state == CircuitState.OPEN:
+                raise CircuitBreakerOpen(
+                    f"Circuit breaker is OPEN. Service unavailable. "
+                    f"Try again after {self.recovery_timeout} seconds."
+                )
 
         try:
             result = func(*args, **kwargs)
-            self._on_success()
+            with self._lock:
+                self._on_success()
             return result
         except self.expected_exception:
-            self._on_failure()
+            with self._lock:
+                self._on_failure()
             raise
 
     def _check_circuit_state(self) -> None:
-        """Check if circuit should transition states."""
+        """Check if circuit should transition states (caller holds _lock)."""
         if self.state == CircuitState.OPEN:
             if self.last_failure_time and (
                 time.time() - self.last_failure_time >= self.recovery_timeout
@@ -88,7 +80,7 @@ class CircuitBreaker:
                 self.success_count = 0
 
     def _on_success(self) -> None:
-        """Handle successful call."""
+        """Handle successful call (caller holds _lock)."""
         self.failure_count = 0
 
         if self.state == CircuitState.HALF_OPEN:
@@ -99,7 +91,7 @@ class CircuitBreaker:
                 self.success_count = 0
 
     def _on_failure(self) -> None:
-        """Handle failed call."""
+        """Handle failed call (caller holds _lock)."""
         self.failure_count += 1
         self.last_failure_time = time.time()
 
@@ -114,14 +106,7 @@ class CircuitBreaker:
             self.state = CircuitState.OPEN
 
     def __call__(self, func: Callable[..., T]) -> Callable[..., T]:
-        """Decorator to apply circuit breaker.
-
-        Args:
-            func: Function to decorate.
-
-        Returns:
-            Decorated function.
-        """
+        """Decorator to apply circuit breaker."""
 
         @wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> T:
@@ -131,7 +116,8 @@ class CircuitBreaker:
 
     def get_state(self) -> str:
         """Get current circuit state."""
-        return self.state.value
+        with self._lock:
+            return self.state.value
 
 
 class CircuitBreakerOpen(Exception):

@@ -85,6 +85,7 @@ class TestMemoryOptimization:
 
     def test_memory_stats(self):
         """Test memory stats collection."""
+        pytest.importorskip("psutil")
         optimizer = MemoryOptimizer()
 
         stats = optimizer.get_memory_stats()
@@ -140,6 +141,7 @@ class TestMemoryOptimization:
 
     def test_get_system_memory_info(self):
         """Test system memory information retrieval."""
+        pytest.importorskip("psutil")
         optimizer = MemoryOptimizer()
 
         info = optimizer.get_system_memory_info()

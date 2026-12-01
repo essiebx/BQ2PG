@@ -5,19 +5,16 @@ let migrationJobId = null;
 let migrationInterval = null;
 let startTime = null;
 let apiToken = null;
-
-// API base URL
-const API_BASE = window.location.origin;
+let statusPollErrors = 0;
 
 // Initialize
 document.addEventListener('DOMContentLoaded', () => {
-    // Check for security token in URL or locally
     const urlParams = new URLSearchParams(window.location.search);
-    apiToken = urlParams.get('token') || localStorage.getItem('bq2pg_token');
+    const queryToken = urlParams.get('token');
+    apiToken = queryToken || sessionStorage.getItem('bq2pg_token');
 
-    if (urlParams.get('token')) {
-        localStorage.setItem('bq2pg_token', apiToken);
-        // Clean URL after capturing
+    if (queryToken) {
+        sessionStorage.setItem('bq2pg_token', queryToken);
         window.history.replaceState({}, document.title, window.location.pathname);
     }
 
@@ -27,27 +24,35 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // Event Listeners
 function setupEventListeners() {
-    // File upload
     const uploadArea = document.getElementById('uploadArea');
     const fileInput = document.getElementById('credentialsFile');
+    const browseBtn = document.getElementById('browseFileBtn');
 
-    uploadArea.addEventListener('click', () => fileInput.click());
+    uploadArea.addEventListener('click', (e) => {
+        if (e.target !== browseBtn) {
+            fileInput.click();
+        }
+    });
+    browseBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        fileInput.click();
+    });
     uploadArea.addEventListener('dragover', handleDragOver);
     uploadArea.addEventListener('dragleave', handleDragLeave);
     uploadArea.addEventListener('drop', handleDrop);
     fileInput.addEventListener('change', handleFileSelect);
 
-    // Step 1: Validate credentials
+    // Step navigation buttons (CSP-compliant, no inline onclick)
     document.getElementById('validateCredentials').addEventListener('click', validateCredentials);
-
-    // Step 2: Test BigQuery
+    document.getElementById('backToStep1').addEventListener('click', () => goToStep(1));
+    document.getElementById('estimateCost').addEventListener('click', estimateCost);
     document.getElementById('testBigQuery').addEventListener('click', testBigQuery);
-
-    // Step 3: Test PostgreSQL
+    document.getElementById('backToStep2').addEventListener('click', () => goToStep(2));
     document.getElementById('testPostgres').addEventListener('click', testPostgres);
-
-    // Step 4: Start migration
+    document.getElementById('backToConfig').addEventListener('click', () => goToStep(3));
     document.getElementById('startMigration').addEventListener('click', startMigration);
+    document.getElementById('downloadLogsBtn').addEventListener('click', downloadLogs);
+    document.getElementById('resetBtn').addEventListener('click', resetMigration);
 }
 
 // File Upload Handlers
@@ -111,18 +116,57 @@ async function validateCredentials() {
 
         if (result.valid) {
             showStatus('credentialsStatus', 'success', 'Credentials validated successfully');
-
-            // Auto-fill project ID if available
             if (credentialsData.project_id) {
                 document.getElementById('projectId').value = credentialsData.project_id;
             }
-
-            setTimeout(() => goToStep(2), 1000);
+            setTimeout(() => goToStep(2), 800);
         } else {
             showStatus('credentialsStatus', 'error', `Validation failed: ${result.error || 'Invalid credentials'}`);
         }
     } catch (error) {
         showStatus('credentialsStatus', 'error', `Connection error: ${error.message}`);
+    }
+}
+
+// Step 2: Estimate Dry-Run Query Cost
+async function estimateCost() {
+    const projectId = document.getElementById('projectId').value;
+    const dataset = document.getElementById('dataset').value;
+    const table = document.getElementById('table').value;
+    const whereClause = document.getElementById('whereClause').value || null;
+
+    if (!projectId || !dataset || !table) {
+        showStatus('bqStatus', 'error', 'Project ID, Dataset, and Table are required to estimate cost');
+        return;
+    }
+
+    showStatus('bqStatus', 'info', 'Running dry-run cost estimate...');
+
+    try {
+        const response = await secureFetch('/api/estimate-cost', {
+            method: 'POST',
+            body: JSON.stringify({
+                credentials: credentialsData,
+                project_id: projectId,
+                dataset: dataset,
+                table: table,
+                where_clause: whereClause
+            })
+        });
+
+        const result = await response.json();
+        if (result.success) {
+            const mb = (result.bytes_processed / (1024 * 1024)).toFixed(2);
+            showStatus(
+                'bqStatus',
+                'info',
+                `Dry-run estimate: ${mb} MB scanned (~$${result.estimated_cost_usd} USD)`
+            );
+        } else {
+            showStatus('bqStatus', 'error', `Estimate failed: ${result.error || 'Unknown error'}`);
+        }
+    } catch (error) {
+        showStatus('bqStatus', 'error', `Error: ${error.message}`);
     }
 }
 
@@ -154,8 +198,8 @@ async function testBigQuery() {
 
         if (result.success) {
             showStatus('bqStatus', 'success',
-                `Connected. Found ${result.row_count?.toLocaleString() || 'unknown'} records`);
-            setTimeout(() => goToStep(3), 1000);
+                `Connected. Found ${result.row_count?.toLocaleString() ?? 'unknown'} records`);
+            setTimeout(() => goToStep(3), 800);
         } else {
             showStatus('bqStatus', 'error', `Failed: ${result.error || 'Connection error'}`);
         }
@@ -166,7 +210,7 @@ async function testBigQuery() {
 
 // Step 3: Test PostgreSQL Connection
 async function testPostgres() {
-    const config = {
+    const pgConfig = {
         host: document.getElementById('pgHost').value,
         port: document.getElementById('pgPort').value,
         database: document.getElementById('pgDatabase').value,
@@ -175,7 +219,7 @@ async function testPostgres() {
         table: document.getElementById('pgTable').value
     };
 
-    if (!config.host || !config.database || !config.user || !config.password || !config.table) {
+    if (!pgConfig.host || !pgConfig.database || !pgConfig.user || !pgConfig.password || !pgConfig.table) {
         showStatus('pgStatus', 'error', 'All fields required');
         return;
     }
@@ -185,7 +229,7 @@ async function testPostgres() {
     try {
         const response = await secureFetch('/api/test-postgres', {
             method: 'POST',
-            body: JSON.stringify(config)
+            body: JSON.stringify(pgConfig)
         });
 
         const result = await response.json();
@@ -193,7 +237,7 @@ async function testPostgres() {
         if (result.success) {
             showStatus('pgStatus', 'success', 'Connection established');
             updateSummary();
-            setTimeout(() => goToStep(4), 1000);
+            setTimeout(() => goToStep(4), 800);
         } else {
             showStatus('pgStatus', 'error', `Failed: ${result.error || 'Connection error'}`);
         }
@@ -204,14 +248,15 @@ async function testPostgres() {
 
 // Step 4: Start Migration
 async function startMigration() {
-    const config = {
+    const migrationConfig = {
         credentials: credentialsData,
         bigquery: {
             project_id: document.getElementById('projectId').value,
             dataset: document.getElementById('dataset').value,
             table: document.getElementById('table').value,
             row_limit: document.getElementById('rowLimit').value || null,
-            where_clause: document.getElementById('whereClause').value || null
+            where_clause: document.getElementById('whereClause').value || null,
+            enable_validation: document.getElementById('enableValidation').checked
         },
         postgres: {
             host: document.getElementById('pgHost').value,
@@ -224,24 +269,23 @@ async function startMigration() {
         }
     };
 
-    // Hide start button, show progress
     document.getElementById('startMigration').style.display = 'none';
     document.getElementById('backToConfig').style.display = 'none';
     document.getElementById('migrationProgress').style.display = 'block';
 
     startTime = Date.now();
+    statusPollErrors = 0;
 
     try {
         const response = await secureFetch('/api/start-migration', {
             method: 'POST',
-            body: JSON.stringify(config)
+            body: JSON.stringify(migrationConfig)
         });
 
         const result = await response.json();
 
         if (result.job_id) {
             migrationJobId = result.job_id;
-            // Poll for status
             migrationInterval = setInterval(() => checkMigrationStatus(), 1000);
         } else {
             showMigrationError(result.error || 'Failed to start migration');
@@ -255,8 +299,17 @@ async function startMigration() {
 async function checkMigrationStatus() {
     try {
         const response = await secureFetch(`/api/migration-status/${migrationJobId}`);
-        const status = await response.json();
+        if (!response.ok) {
+            statusPollErrors += 1;
+            if (response.status === 429 || statusPollErrors >= 5) {
+                clearInterval(migrationInterval);
+                showMigrationError(`Status polling stopped (HTTP ${response.status})`);
+            }
+            return;
+        }
 
+        statusPollErrors = 0;
+        const status = await response.json();
         updateMigrationUI(status);
 
         if (status.status === 'completed' || status.status === 'failed') {
@@ -264,7 +317,12 @@ async function checkMigrationStatus() {
             showMigrationResult(status);
         }
     } catch (error) {
+        statusPollErrors += 1;
         console.error('Error checking status:', error);
+        if (statusPollErrors >= 5) {
+            clearInterval(migrationInterval);
+            showMigrationError('Lost connection to API server while polling status');
+        }
     }
 }
 
@@ -297,7 +355,7 @@ function showMigrationResult(status) {
 
     if (isSuccess) {
         icon.innerHTML = '&#10003;';
-        icon.style.color = 'var(--teal-accent)';
+        icon.style.color = 'var(--teal-accent, var(--success))';
         title.textContent = 'Migration Completed';
         message.textContent = `${status.rows_loaded?.toLocaleString() || 0} records successfully loaded to PostgreSQL`;
     } else {
@@ -356,7 +414,7 @@ function goToStep(step) {
             currentStepEl.style.transform = '';
 
             activateNextStep(nextStepEl, step);
-        }, 300);
+        }, 250);
     } else {
         activateNextStep(nextStepEl, step);
     }
@@ -368,7 +426,6 @@ function activateNextStep(el, step) {
     el.style.opacity = '0';
     el.style.transform = 'translateY(10px)';
 
-    // Force reflow
     el.offsetHeight;
 
     el.style.opacity = '1';
@@ -443,24 +500,37 @@ function formatTime(seconds) {
 
 // Security-aware Fetch Wrapper
 async function secureFetch(url, options = {}) {
-    const headers = {
-        'Content-Type': 'application/json',
-        ...options.headers
+    const makeHeaders = () => {
+        const headers = {
+            'Content-Type': 'application/json',
+            ...options.headers
+        };
+        if (apiToken) {
+            headers['X-API-Token'] = apiToken;
+        }
+        return headers;
     };
 
-    if (apiToken) {
-        headers['X-API-Token'] = apiToken;
-    }
-
-    const response = await fetch(url, {
+    let response = await fetch(url, {
         ...options,
-        headers
+        headers: makeHeaders()
     });
 
     if (response.status === 401) {
-        alert('Authentication Error: Access Denied. Please check your security token.');
-        localStorage.removeItem('bq2pg_token');
-        location.reload();
+        const enteredToken = window.prompt(
+            'API security token required. Please enter your X-API-Token:'
+        );
+        if (enteredToken) {
+            apiToken = enteredToken.trim();
+            sessionStorage.setItem('bq2pg_token', apiToken);
+            response = await fetch(url, {
+                ...options,
+                headers: makeHeaders()
+            });
+        } else {
+            sessionStorage.removeItem('bq2pg_token');
+            apiToken = null;
+        }
     }
 
     return response;

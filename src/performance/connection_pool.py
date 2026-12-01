@@ -1,8 +1,13 @@
 """Database connection pooling for performance."""
 
 import logging
+from types import SimpleNamespace
 from typing import Dict, Any
-from psycopg2 import pool
+
+try:
+    from psycopg2 import pool
+except ImportError:  # pragma: no cover - allows unit-test mocking without psycopg2
+    pool = SimpleNamespace(SimpleConnectionPool=None)
 
 logger = logging.getLogger(__name__)
 
@@ -20,17 +25,10 @@ class ConnectionPool:
         min_connections: int = 5,
         max_connections: int = 20,
     ):
-        """Initialize connection pool.
+        """Initialize connection pool."""
+        if pool.SimpleConnectionPool is None:
+            raise ImportError("psycopg2 is required to initialize ConnectionPool")
 
-        Args:
-            host: Database host.
-            port: Database port.
-            database: Database name.
-            user: Database user.
-            password: Database password.
-            min_connections: Minimum pool size.
-            max_connections: Maximum pool size.
-        """
         self.host = host
         self.port = port
         self.database = database
@@ -58,14 +56,7 @@ class ConnectionPool:
             raise
 
     def get_connection(self):
-        """Get a connection from the pool.
-
-        Returns:
-            Database connection.
-
-        Raises:
-            OperationalError: If no connections available.
-        """
+        """Get a connection from the pool."""
         try:
             return self.pool.getconn()
         except Exception as e:
@@ -73,11 +64,7 @@ class ConnectionPool:
             raise
 
     def return_connection(self, connection):
-        """Return a connection to the pool.
-
-        Args:
-            connection: Connection to return.
-        """
+        """Return a connection to the pool."""
         try:
             self.pool.putconn(connection)
         except Exception as e:
@@ -92,11 +79,7 @@ class ConnectionPool:
             logger.error(f"Failed to close pool: {e}")
 
     def get_pool_status(self) -> Dict[str, Any]:
-        """Get pool status information.
-
-        Returns:
-            Dictionary with pool statistics.
-        """
+        """Get pool status information."""
         try:
             return {
                 "min_connections": self.min_connections,

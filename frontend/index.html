@@ -58,7 +58,7 @@
                     </div>
                     <p class="upload-prompt">Drag and drop your credentials.json here</p>
                     <div class="upload-divider">or</div>
-                    <button class="btn-file-browse" onclick="document.getElementById('credentialsFile').click()">
+                    <button type="button" class="btn-file-browse" id="browseFileBtn">
                         Select File
                     </button>
                 </div>
@@ -66,7 +66,7 @@
                 <div id="credentialsStatus" class="status-message" style="display: none;"></div>
 
                 <div class="button-group">
-                    <button class="btn-primary" id="validateCredentials" disabled>
+                    <button type="button" class="btn-primary" id="validateCredentials" disabled>
                         Validate & Continue
                     </button>
                 </div>
@@ -103,13 +103,19 @@
                         <label for="whereClause">WHERE Clause (optional)</label>
                         <input type="text" id="whereClause" placeholder="e.g., year >= 2020">
                     </div>
+
+                    <div class="form-group checkbox-group">
+                        <input type="checkbox" id="enableValidation">
+                        <label for="enableValidation" class="checkbox-label">Run data quality validation checks per chunk</label>
+                    </div>
                 </form>
 
                 <div id="bqStatus" class="status-message" style="display: none;"></div>
 
                 <div class="button-group">
-                    <button class="btn-secondary" onclick="goToStep(1)">Back</button>
-                    <button class="btn-primary" id="testBigQuery">Test Connection & Continue</button>
+                    <button type="button" class="btn-secondary" id="backToStep1">Back</button>
+                    <button type="button" class="btn-secondary" id="estimateCost">Estimate Query Cost</button>
+                    <button type="button" class="btn-primary" id="testBigQuery">Test Connection & Continue</button>
                 </div>
             </section>
 
@@ -163,8 +169,8 @@
                 <div id="pgStatus" class="status-message" style="display: none;"></div>
 
                 <div class="button-group">
-                    <button class="btn-secondary" onclick="goToStep(2)">Back</button>
-                    <button class="btn-primary" id="testPostgres">Test Connection & Continue</button>
+                    <button type="button" class="btn-secondary" id="backToStep2">Back</button>
+                    <button type="button" class="btn-primary" id="testPostgres">Test Connection & Continue</button>
                 </div>
             </section>
 
@@ -227,14 +233,14 @@
                         <div class="result-status" id="resultIcon"></div>
                         <h3 class="result-heading" id="resultTitle">Migration Complete</h3>
                         <p class="result-text" id="resultMessage"></p>
-                        <button class="btn-download" onclick="downloadLogs()">Download Migration Log</button>
+                        <button type="button" class="btn-download" id="downloadLogsBtn">Download Migration Log</button>
                     </div>
                 </div>
 
                 <div class="button-group">
-                    <button class="btn-secondary" onclick="goToStep(3)" id="backToConfig">Back</button>
-                    <button class="btn-primary" id="startMigration">Start Migration</button>
-                    <button class="btn-secondary" onclick="resetMigration()" id="resetBtn" style="display: none;">
+                    <button type="button" class="btn-secondary" id="backToConfig">Back</button>
+                    <button type="button" class="btn-primary" id="startMigration">Start Migration</button>
+                    <button type="button" class="btn-secondary" id="resetBtn" style="display: none;">
                         New Migration
                     </button>
                 </div>
@@ -243,7 +249,7 @@
 
         <footer>
             <p>BlueQuery v1.1.0 | Open Source Database Migration | <a href="https://github.com/essiebx/BlueQuery"
-                    target="_blank">View on
+                    target="_blank" rel="noopener noreferrer">View on
                     GitHub</a></p>
         </footer>
     </div>

@@ -2,7 +2,7 @@
 
 import logging
 from typing import Dict, Any, List, Optional
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 
 logger = logging.getLogger(__name__)
@@ -24,25 +24,11 @@ class QualityChecker:
         records_valid: int = 0,
         records_invalid: int = 0,
         issues: Optional[List[str]] = None,
-        # Alternate kwargs used by transform.py callers
         passed_records: int = 0,
         failed_records: int = 0,
         metadata: Optional[Dict[str, Any]] = None,
     ) -> None:
-        """Record a quality check result.
-
-        Args:
-            check_name: Name of the check.
-            passed: Whether the check passed.
-            records_total: Total records checked.
-            records_valid: Number of valid records.
-            records_invalid: Number of invalid records.
-            issues: List of issue descriptions.
-            passed_records: Alias for records_valid (used by transform.py).
-            failed_records: Alias for records_invalid (used by transform.py).
-            metadata: Optional metadata dict.
-        """
-        # Support alternate caller convention from transform.py
+        """Record a quality check result."""
         if passed_records or failed_records:
             records_valid = records_valid or passed_records
             records_invalid = records_invalid or failed_records
@@ -50,7 +36,7 @@ class QualityChecker:
             passed = records_invalid == 0
 
         check_record = {
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "check_name": check_name,
             "passed": passed,
             "records_total": records_total,
@@ -58,7 +44,8 @@ class QualityChecker:
             "records_invalid": records_invalid,
             "valid_percentage": (
                 (records_valid / records_total * 100)
-                if records_total > 0 else 0
+                if records_total > 0
+                else 100.0
             ),
             "issues": issues or [],
             "metadata": metadata or {},
@@ -72,11 +59,7 @@ class QualityChecker:
         )
 
     def get_quality_score(self) -> float:
-        """Calculate overall quality score.
-
-        Returns:
-            Quality score (0-100).
-        """
+        """Calculate overall quality score."""
         if not self.checks_history:
             return 100.0
 
@@ -89,24 +72,19 @@ class QualityChecker:
 
         score = (
             (total_valid / total_records * 100)
-            if total_records > 0 else 100.0
+            if total_records > 0
+            else 100.0
         )
         self.quality_score = score
         return score
 
     def get_quality_report(self) -> Dict[str, Any]:
-        """Get comprehensive quality report.
-
-        Returns:
-            Dictionary with quality metrics and history.
-        """
+        """Get comprehensive quality report."""
         return {
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "overall_score": self.get_quality_score(),
             "total_checks": len(self.checks_history),
-            "passed_checks": sum(
-                1 for c in self.checks_history if c["passed"]
-            ),
+            "passed_checks": sum(1 for c in self.checks_history if c["passed"]),
             "failed_checks": sum(
                 1 for c in self.checks_history if not c["passed"]
             ),
@@ -123,25 +101,17 @@ class QualityChecker:
         }
 
     def export_report_json(self, filepath: str) -> None:
-        """Export quality report to JSON file.
-
-        Args:
-            filepath: Path to save report.
-        """
+        """Export quality report to JSON file."""
         report = self.get_quality_report()
-        with open(filepath, "w") as f:
+        with open(filepath, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2)
         logger.info(f"Quality report exported to {filepath}")
 
     def export_report_csv(self, filepath: str) -> None:
-        """Export quality checks to CSV file.
-
-        Args:
-            filepath: Path to save CSV.
-        """
+        """Export quality checks to CSV file."""
         import csv
 
-        with open(filepath, "w", newline="") as f:
+        with open(filepath, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(
                 f,
                 fieldnames=[

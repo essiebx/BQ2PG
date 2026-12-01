@@ -2,7 +2,6 @@
 <img width="1887" height="931" alt="image" src="https://github.com/user-attachments/assets/41733c18-8a98-487e-8495-5657b6154dc7" />
 
 
-**Version**: 1.1.0 | **Date**: February 2026
 
 ---
 
@@ -37,15 +36,16 @@ A lightweight, self-hosted web application that handles the heavy lifting of:
 - **Step 4: Execution**: Real-time progress tracker with live row counts and performance metrics.
 
 ###  3.2 High-Performance Engine
-- **Chunked Extraction**: Default 50,000 row chunks to ensure low RAM footprint.
-- **Cost Estimation**: Dry-run feature to estimate BigQuery bytes processed before starting.
-- **Automatic Checkpointing**: Progress is saved every 100,000 rows.
-- **Data Cleaning**: Integrated transformation layer for date parsing and type normalization.
+- **Chunked Extraction**: Native BigQuery streaming with `DEFAULT_CHUNK_SIZE` (50,000 rows by default) to keep memory usage bounded.
+- **Dynamic Schema Mapping**: Automatically maps BigQuery table schemas (including arrays and nested JSON/STRUCT types) to PostgreSQL DDL, with optional `patents` schema templates.
+- **Cost Estimation**: Dry-run endpoint (`/api/estimate-cost`) and UI action to estimate BigQuery bytes scanned and USD cost before starting.
+- **Checkpointing & Persistence**: Per-job SQLite job/log persistence (`JOB_DB_PATH`) and atomic per-chunk checkpoints (`CheckpointManager`) supporting `resume_from_job_id` recovery.
+- **Data Cleaning & Validation**: Optional per-chunk quality validation (`DataValidator` / `RuleSet`) and non-destructive type normalization (`DataTransformer`).
 
 ###  3.3 Reliability Patterns
-- **Retry Policy**: 3-step exponential backoff for network-related failures.
-- **Dead Letter Queue (DLQ)**: Failed records are moved to a local JSON file instead of crashing.
-- **Circuit Breaker**: Prevents resource exhaustion if systems become unreachable.
+- **Retry Policy**: 3-step exponential backoff with jitter for transient connection and query failures.
+- **Dead Letter Queue (DLQ)**: Failed records and operations are logged to thread-safe local JSONL files (`dlq/`).
+- **Circuit Breaker**: Thread-safe per-job circuit breaker prevents cascading retries against failing backends.
 
 ---
 
@@ -61,9 +61,9 @@ The BlueQuery pipeline is designed for enterprise-scale migration, limited only 
   ```
 
 ###  4.2 Handling "Massive" Data
-1. **Low RAM Footprint**: Maintained at **<500MB RAM** regardless of total dataset size.
-2. **Streaming Load**: Data is pushed to PostgreSQL immediately after cleaning.
-3. **Auto-Save**: Checkpoints are saved every **100,000 rows** (`extraction_count % 100000 == 0`).
+1. **Bounded RAM Footprint**: Chunked streaming (`DEFAULT_CHUNK_SIZE=50000`, `MAX_ROWS_PER_RUN=1000000`) with `MemoryOptimizer` monitoring.
+2. **Batch Loading**: Uses `psycopg2.extras.execute_values` (with `ON CONFLICT DO NOTHING` when a `primary_key` is specified) for high-throughput PostgreSQL inserts.
+3. **Auto-Save**: Job state is persisted to SQLite (`JOB_DB_PATH`) and atomic checkpoints are saved per chunk in `checkpoints/`.
 
 ---
 
@@ -129,19 +129,18 @@ The server automatically injects industry-standard security headers into every r
 - **Deep Response Scrubbing**: A recursive cleaning engine ensures that sensitive keys (like `private_key` or `password`) are **never** returned in API responses or job status updates, even if present in the backend state.
 
 ### 7.4 Log Masking
-The system automatically identifies and masks sensitive keys (like `password`, `private_key`, and `client_email`) in `api.log` to ensure no plain-text secrets are stored in operational logs.
+The system automatically masks PostgreSQL DSN credentials and sensitive keys (`password`, `private_key`, `client_email`, `private_key_id`, `token_uri`) in both operational logs and `/api/migration-logs/<job_id>` responses.
 
-### 7.5 Shared Secret Authentication (Optional)
-For multi-user environments, you can lock the API behind a shared secret token:
+### 7.5 Shared Secret Authentication & Network Binding
+By default, the API binds to `127.0.0.1` (localhost). Refusing to bind `0.0.0.0` without `API_SECURITY_TOKEN` prevents accidental unauthenticated network exposure:
 
-1. **Set the Token**: Start the server with the `API_SECURITY_TOKEN` environment variable:
+1. **Set the Token**: Start the server with `API_SECURITY_TOKEN` (sent via `X-API-Token` header, verified in constant time):
    ```bash
    export API_SECURITY_TOKEN=my-secret-key-123
-   nohup ./.venv/bin/python api/server.py > api.log 2>&1 &
+   export API_HOST=0.0.0.0
    ```
-2. **Access the UI**: The frontend will automatically detect the token if you append it to the URL once:
-   `http://localhost:5000?token=my-secret-key-123`
-3. **Persistence**: The token is safely stored in browser `localStorage` for future sessions.
+2. **Access the UI**: When `API_SECURITY_TOKEN` is enabled, the UI prompts for your token on the first `401` response and stores it in `sessionStorage` for the active browser session.
+3. **CORS Origins**: Configure `CORS_ALLOWED_ORIGINS` (comma-separated) for allowed origins.
 
 ---
 

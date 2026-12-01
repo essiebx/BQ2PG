@@ -1,6 +1,11 @@
--- filepath: /home/essie/bq2pg-pipeline/sql/migrations/001_create_tables.sql
--- Idempotent migration to create pipeline tables and indexes
+-- Idempotent migration to create schema migration tracking and patent tables
 CREATE SCHEMA IF NOT EXISTS public;
+
+CREATE TABLE IF NOT EXISTS public.schema_migrations (
+  name TEXT PRIMARY KEY,
+  description TEXT,
+  applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
 
 CREATE TABLE IF NOT EXISTS public.patents_simple (
   publication_number TEXT PRIMARY KEY,
@@ -42,19 +47,6 @@ CREATE TABLE IF NOT EXISTS public.patents_large (
   loaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- Indexes for patents_simple
-CREATE INDEX IF NOT EXISTS idx_simple_filing_date ON public.patents_simple(filing_date);
-CREATE INDEX IF NOT EXISTS idx_simple_country ON public.patents_simple(country_code);
-
--- Indexes for patents_enhanced
-CREATE INDEX IF NOT EXISTS idx_enhanced_filing_date ON public.patents_enhanced(filing_date);
-CREATE INDEX IF NOT EXISTS idx_enhanced_country ON public.patents_enhanced(country_code);
-CREATE INDEX IF NOT EXISTS idx_enhanced_publication_date ON public.patents_enhanced(publication_date);
-CREATE INDEX IF NOT EXISTS idx_enhanced_cpc ON public.patents_enhanced USING GIN(cpc_codes);
-CREATE INDEX IF NOT EXISTS idx_enhanced_inventors ON public.patents_enhanced USING GIN(inventors);
-
--- Indexes for patents_large
-CREATE INDEX IF NOT EXISTS idx_large_filing_date ON public.patents_large(filing_date);
-CREATE INDEX IF NOT EXISTS idx_large_country ON public.patents_large(country_code);
-CREATE INDEX IF NOT EXISTS idx_large_cpc ON public.patents_large USING GIN(cpc_codes);
-CREATE INDEX IF NOT EXISTS idx_large_inventors ON public.patents_large USING GIN(inventors);
+INSERT INTO public.schema_migrations (name, description)
+VALUES ('001_create_tables', 'Create patent tables and schema_migrations tracking')
+ON CONFLICT (name) DO NOTHING;

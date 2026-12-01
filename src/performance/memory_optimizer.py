@@ -2,9 +2,13 @@
 
 import logging
 import gc
-import psutil
 from typing import Dict, Any
 from dataclasses import dataclass
+
+try:
+    import psutil
+except ImportError:  # pragma: no cover - optional in minimal test envs
+    psutil = None
 
 logger = logging.getLogger(__name__)
 
@@ -22,20 +26,15 @@ class MemoryOptimizer:
     """Optimizes memory usage during pipeline execution."""
 
     def __init__(self, memory_threshold_percent: float = 80):
-        """Initialize memory optimizer.
-
-        Args:
-            memory_threshold_percent: Threshold for memory warnings.
-        """
+        """Initialize memory optimizer."""
         self.memory_threshold_percent = memory_threshold_percent
-        self.process = psutil.Process()
+        self.process = psutil.Process() if psutil is not None else None
 
     def get_memory_stats(self) -> MemoryStats:
-        """Get current process memory statistics.
+        """Get current process memory statistics."""
+        if self.process is None:
+            return MemoryStats(rss_mb=0.0, vms_mb=0.0, percent=0.0)
 
-        Returns:
-            MemoryStats object.
-        """
         mem_info = self.process.memory_info()
         mem_percent = self.process.memory_percent()
 
@@ -46,11 +45,7 @@ class MemoryOptimizer:
         )
 
     def check_memory_usage(self) -> bool:
-        """Check if memory usage is within acceptable limits.
-
-        Returns:
-            True if within limits, False otherwise.
-        """
+        """Check if memory usage is within acceptable limits."""
         stats = self.get_memory_stats()
 
         if stats.percent > self.memory_threshold_percent:
@@ -71,29 +66,14 @@ class MemoryOptimizer:
             logger.error(f"Failed to perform garbage collection: {e}")
 
     def optimize_iterator(self, items: list, batch_size: int = 1000):
-        """Create memory-efficient iterator over items.
-
-        Args:
-            items: List of items to iterate over.
-            batch_size: Size of each batch to yield.
-
-        Yields:
-            Batches of items.
-        """
+        """Create memory-efficient iterator over items."""
         for i in range(0, len(items), batch_size):
-            batch = items[i:i + batch_size]
+            batch = items[i : i + batch_size]
             yield batch
             self.cleanup()
 
     def estimate_dataframe_memory(self, dataframe) -> float:
-        """Estimate memory usage of a DataFrame.
-
-        Args:
-            dataframe: Pandas DataFrame.
-
-        Returns:
-            Estimated memory usage in MB.
-        """
+        """Estimate memory usage of a DataFrame in MB."""
         try:
             return dataframe.memory_usage(deep=True).sum() / 1024 / 1024
         except Exception as e:
@@ -101,11 +81,9 @@ class MemoryOptimizer:
             return 0
 
     def get_system_memory_info(self) -> Dict[str, Any]:
-        """Get system-wide memory information.
-
-        Returns:
-            Dictionary with memory information.
-        """
+        """Get system-wide memory information."""
+        if psutil is None:
+            return {}
         try:
             virtual_memory = psutil.virtual_memory()
             return {
@@ -125,16 +103,7 @@ class MemoryOptimizer:
         estimated_item_size_mb: float,
         max_memory_mb: float = 500,
     ) -> int:
-        """Calculate optimal chunk/batch size for processing.
-
-        Args:
-            total_items: Total number of items to process.
-            estimated_item_size_mb: Estimated size of each item in MB.
-            max_memory_mb: Maximum memory to use for a batch.
-
-        Returns:
-            Recommended batch size.
-        """
+        """Calculate optimal chunk/batch size for processing."""
         if estimated_item_size_mb <= 0:
             return max(100, total_items // 10)
 
@@ -149,11 +118,7 @@ class MemoryOptimizer:
         return optimal_size
 
     def get_memory_report(self) -> Dict[str, Any]:
-        """Get comprehensive memory report.
-
-        Returns:
-            Dictionary with memory information.
-        """
+        """Get comprehensive memory report."""
         process_stats = self.get_memory_stats()
         system_stats = self.get_system_memory_info()
 
