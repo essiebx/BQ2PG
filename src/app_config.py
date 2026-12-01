@@ -40,6 +40,7 @@ class Config:
     CORS_ALLOWED_ORIGINS = os.getenv(
         "CORS_ALLOWED_ORIGINS", "http://localhost:5000,http://127.0.0.1:5000"
     )
+    FRAME_ANCESTORS = os.getenv("FRAME_ANCESTORS", "")
     LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 
     # Type Mappings

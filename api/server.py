@@ -19,6 +19,7 @@ from google.cloud import bigquery
 from google.oauth2 import service_account
 import psycopg2
 from sqlalchemy.engine import URL
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 # Add project root to path so we can import from src/
 project_root = Path(__file__).parent.parent
@@ -38,6 +39,7 @@ from src.schema_mapper import validate_pg_identifier  # noqa: E402
 from src.transform import DataTransformer  # noqa: E402
 
 app = Flask(__name__, static_folder="../frontend", static_url_path="")
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
 _allowed_origins = [
     origin.strip()
@@ -72,7 +74,13 @@ _FORBIDDEN_WHERE_RE = re.compile(
 @app.after_request
 def add_security_headers(response):
     """Inject security headers into every response."""
-    response.headers["X-Frame-Options"] = "DENY"
+    frame_ancestors = config.FRAME_ANCESTORS.strip()
+    if frame_ancestors:
+        frame_csp = f"frame-ancestors 'self' {frame_ancestors};"
+    else:
+        response.headers["X-Frame-Options"] = "DENY"
+        frame_csp = "frame-ancestors 'none';"
+
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Content-Security-Policy"] = (
@@ -80,7 +88,8 @@ def add_security_headers(response):
         "script-src 'self'; "
         "style-src 'self' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com; "
-        "img-src 'self' data:;"
+        "img-src 'self' data:; "
+        f"{frame_csp}"
     )
     response.headers["Strict-Transport-Security"] = (
         "max-age=31536000; includeSubDomains"

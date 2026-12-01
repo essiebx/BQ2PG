@@ -15,6 +15,8 @@ COPY frontend/ frontend/
 COPY src/ src/
 COPY sql/ sql/
 
-EXPOSE 5000
+RUN mkdir -p /app/checkpoints /app/dlq && chmod -R 777 /app/checkpoints /app/dlq
 
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "1", "--threads", "4", "--timeout", "120", "api.server:app"]
+EXPOSE 5000 7860
+
+CMD ["sh", "-c", "gunicorn --bind 0.0.0.0:${PORT:-${API_PORT:-5000}} --workers 1 --threads 4 --timeout 120 api.server:app"]

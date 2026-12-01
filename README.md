@@ -1,3 +1,13 @@
+---
+title: BlueQuery
+emoji: 🔷
+colorFrom: indigo
+colorTo: cyan
+sdk: docker
+app_port: 5000
+pinned: false
+---
+
 #  BlueQuery: Migration Tool
 <img width="1887" height="931" alt="image" src="https://github.com/user-attachments/assets/41733c18-8a98-487e-8495-5657b6154dc7" />
 
