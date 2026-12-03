@@ -19,7 +19,11 @@ def _is_missing(value: Any) -> bool:
         return True
     try:
         res = pd.isna(value)
-        return bool(res) if isinstance(res, (bool,)) or hasattr(res, "__bool__") and not hasattr(res, "__len__") else False
+        if isinstance(res, bool):
+            return res
+        if hasattr(res, "__bool__") and not hasattr(res, "__len__"):
+            return bool(res)
+        return False
     except Exception:
         return False
 
@@ -48,51 +52,55 @@ class ValidationRule:
 
     def validate(self, value: Any) -> tuple[bool, Optional[str]]:
         """Validate a value against the rule."""
-        if self.rule_type == RuleType.NOT_NULL:
-            if _is_missing(value) or (
-                isinstance(value, str) and value.strip() == ""
-            ):
-                return False, f"{self.error_message} (value: {value})"
+        validators = {
+            RuleType.NOT_NULL: self._validate_not_null,
+            RuleType.RANGE: self._validate_range,
+            RuleType.PATTERN: self._validate_pattern,
+            RuleType.CUSTOM: self._validate_custom,
+        }
+        handler = validators.get(self.rule_type)
+        if handler is None:
             return True, None
+        return handler(value)
 
-        elif self.rule_type == RuleType.UNIQUE:
-            return True, None
-
-        elif self.rule_type == RuleType.RANGE:
-            if _is_missing(value):
-                return True, None
-            min_val, max_val = self.condition
-            try:
-                if not (min_val <= value <= max_val):
-                    return False, (
-                        f"{self.error_message} (value: {value}, "
-                        f"range: {min_val}-{max_val})"
-                    )
-            except TypeError as e:
-                return False, f"{self.error_message} (invalid type: {e})"
-            return True, None
-
-        elif self.rule_type == RuleType.PATTERN:
-            if _is_missing(value):
-                return True, None
-            if not re.match(self.condition, str(value)):
-                return False, (
-                    f"{self.error_message} (value: {value}, "
-                    f"pattern: {self.condition})"
-                )
-            return True, None
-
-        elif self.rule_type == RuleType.CUSTOM:
-            try:
-                if callable(self.condition):
-                    result = self.condition(value)
-                    if not result:
-                        return False, self.error_message
-                return True, None
-            except Exception as e:
-                return False, f"{self.error_message} (error: {str(e)})"
-
+    def _validate_not_null(self, value: Any) -> tuple[bool, Optional[str]]:
+        """Validate that a value is present and non-blank."""
+        if _is_missing(value) or (isinstance(value, str) and value.strip() == ""):
+            return False, f"{self.error_message} (value: {value})"
         return True, None
+
+    def _validate_range(self, value: Any) -> tuple[bool, Optional[str]]:
+        """Validate that a numeric value falls within [min_val, max_val]."""
+        if _is_missing(value):
+            return True, None
+        min_val, max_val = self.condition
+        try:
+            if not (min_val <= value <= max_val):
+                return False, (
+                    f"{self.error_message} (value: {value}, range: {min_val}-{max_val})"
+                )
+        except TypeError as e:
+            return False, f"{self.error_message} (invalid type: {e})"
+        return True, None
+
+    def _validate_pattern(self, value: Any) -> tuple[bool, Optional[str]]:
+        """Validate that a string representation matches a regex pattern."""
+        if _is_missing(value):
+            return True, None
+        if not re.match(self.condition, str(value)):
+            return False, (
+                f"{self.error_message} (value: {value}, pattern: {self.condition})"
+            )
+        return True, None
+
+    def _validate_custom(self, value: Any) -> tuple[bool, Optional[str]]:
+        """Validate a value using a custom callable predicate."""
+        try:
+            if callable(self.condition) and not self.condition(value):
+                return False, self.error_message
+            return True, None
+        except Exception as e:
+            return False, f"{self.error_message} (error: {str(e)})"
 
 
 class RuleSet:
@@ -197,6 +205,36 @@ class RuleSet:
 
         return len(errors) == 0, errors
 
+    @staticmethod
+    def _compute_vectorized_mask(series: pd.Series, rule: ValidationRule) -> Optional[pd.Series]:
+        """Compute a boolean failure mask for vectorized rule types, or None for custom rules."""
+        if rule.rule_type == RuleType.NOT_NULL:
+            mask = series.isna()
+            if series.dtype == "object" or pd.api.types.is_string_dtype(series):
+                mask = mask | (series.fillna("").astype(str).str.strip() == "")
+            return mask
+
+        if rule.rule_type == RuleType.UNIQUE:
+            return series.duplicated(keep=False)
+
+        if rule.rule_type == RuleType.RANGE:
+            min_val, max_val = rule.condition
+            num_series = pd.to_numeric(series, errors="coerce")
+            return series.notna() & (
+                num_series.isna() | (num_series < min_val) | (num_series > max_val)
+            )
+
+        if rule.rule_type == RuleType.PATTERN:
+            compiled = re.compile(rule.condition)
+            non_null_str = series.dropna().astype(str)
+            bad_idx = non_null_str.index[~non_null_str.str.match(compiled)]
+            mask = pd.Series(False, index=series.index)
+            if len(bad_idx) > 0:
+                mask.loc[bad_idx] = True
+            return mask
+
+        return None
+
     def validate_dataframe(self, df: pd.DataFrame) -> Dict[str, Any]:
         """Validate a DataFrame using vectorized pandas masks where possible."""
         total = len(df)
@@ -223,35 +261,9 @@ class RuleSet:
 
             series = df[column]
             for rule in rules:
-                if rule.rule_type == RuleType.NOT_NULL:
-                    mask = series.isna()
-                    if series.dtype == "object" or pd.api.types.is_string_dtype(series):
-                        mask = mask | (series.fillna("").astype(str).str.strip() == "")
+                mask = self._compute_vectorized_mask(series, rule)
+                if mask is not None:
                     _record_failures(mask, rule.error_message)
-
-                elif rule.rule_type == RuleType.UNIQUE:
-                    mask = series.duplicated(keep=False)
-                    _record_failures(mask, rule.error_message)
-
-                elif rule.rule_type == RuleType.RANGE:
-                    min_val, max_val = rule.condition
-                    num_series = pd.to_numeric(series, errors="coerce")
-                    mask = series.notna() & (
-                        num_series.isna()
-                        | (num_series < min_val)
-                        | (num_series > max_val)
-                    )
-                    _record_failures(mask, rule.error_message)
-
-                elif rule.rule_type == RuleType.PATTERN:
-                    compiled = re.compile(rule.condition)
-                    non_null_str = series.dropna().astype(str)
-                    bad_idx = non_null_str.index[~non_null_str.str.match(compiled)]
-                    if len(bad_idx) > 0:
-                        mask = pd.Series(False, index=df.index)
-                        mask.loc[bad_idx] = True
-                        _record_failures(mask, rule.error_message)
-
                 elif rule.rule_type == RuleType.CUSTOM:
                     for idx, val in series.items():
                         is_valid, err_msg = rule.validate(val)

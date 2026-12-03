@@ -484,6 +484,180 @@ def _build_pg_sqlalchemy_url(pg_config: dict):
     )
 
 
+def _resolve_total_rows(
+    extractor: BigQueryExtractor,
+    table_ref: str,
+    table_meta: dict,
+    where_clause: str | None,
+    row_limit: int | None,
+) -> int:
+    """Compute bounded target row count from table metadata or filtered count query."""
+    if where_clause:
+        count_query = f"SELECT COUNT(*) as count FROM `{table_ref}` WHERE {where_clause}"
+        result = extractor.client.query(count_query).result()
+        total_rows = int(list(result)[0]["count"])
+    else:
+        total_rows = int(table_meta.get("num_rows") or 0)
+
+    if row_limit is not None:
+        return min(total_rows, row_limit) if total_rows > 0 else row_limit
+    return min(total_rows, config.MAX_ROWS_PER_RUN)
+
+
+def _build_chunk_iterator(
+    extractor: BigQueryExtractor,
+    table_ref: str,
+    query: str,
+    where_clause: str | None,
+    row_limit: int | None,
+    chunk_size: int,
+    start_index: int,
+    job_id: str,
+):
+    """Create the appropriate chunk iterator for table streaming or filtered SQL."""
+    if not where_clause:
+        return extractor.extract_table_rows(
+            table_ref,
+            chunk_size=chunk_size,
+            max_results=row_limit or config.MAX_ROWS_PER_RUN,
+            job_id=job_id,
+            start_index=start_index,
+        )
+    return extractor.extract(
+        query,
+        chunk_size=chunk_size,
+        job_id=job_id,
+        start_index=start_index,
+    )
+
+
+def _process_migration_chunk(
+    job_id: str,
+    chunk_num: int,
+    df_chunk,
+    target_table: str,
+    primary_key: str | None,
+    enable_cleaning: bool,
+    enable_validation: bool,
+    transformer: DataTransformer,
+    loader: PostgresLoader,
+) -> tuple[int, int]:
+    """Transform (if enabled) and load a single chunk; return (loaded_rows, failed_rows)."""
+    log(job_id, f"Processing chunk {chunk_num} ({len(df_chunk)} rows)")
+    try:
+        if enable_cleaning or enable_validation:
+            pipeline_res = transformer.process_pipeline(
+                df_chunk,
+                clean=enable_cleaning,
+                validate=enable_validation,
+                deduplicate=enable_cleaning,
+                fill_strategy="none",
+                job_id=job_id,
+            )
+            df_chunk = pipeline_res["data"]
+
+        success = loader.load_dataframe(
+            df_chunk,
+            target_table,
+            if_exists="append",
+            conflict_key=primary_key,
+            job_id=job_id,
+        )
+        if success:
+            log(job_id, f"Chunk {chunk_num} loaded successfully")
+            return len(df_chunk), 0
+
+        log(job_id, f"Chunk {chunk_num} failed to load")
+        return 0, len(df_chunk)
+    except Exception as e:
+        log(job_id, f"Error loading chunk {chunk_num}: {scrub_text(str(e))}")
+        return 0, len(df_chunk)
+
+
+def _finalize_migration(
+    job_id: str, total_extracted: int, total_loaded: int, total_failed: int
+) -> None:
+    """Persist final migration status and summary logs."""
+    if total_failed > 0:
+        err_msg = (
+            f"Migration finished with {total_failed:,} failed rows "
+            f"({total_loaded:,} loaded)"
+        )
+        log(job_id, f"ERROR: {err_msg}")
+        update_status(
+            job_id,
+            status="failed",
+            progress=100,
+            rows_extracted=total_extracted,
+            rows_loaded=total_loaded,
+            rows_failed=total_failed,
+            message=err_msg,
+            error=err_msg,
+        )
+        return
+
+    log(job_id, f"Migration complete! Loaded {total_loaded:,} rows")
+    update_status(
+        job_id,
+        status="completed",
+        progress=100,
+        rows_extracted=total_extracted,
+        rows_loaded=total_loaded,
+        rows_failed=total_failed,
+        message=f"Migration complete! {total_loaded:,} rows loaded",
+    )
+
+
+def _setup_destination_table(
+    job_id: str,
+    loader: PostgresLoader,
+    target_table: str,
+    bq_schema,
+    pg_config: dict,
+) -> None:
+    """Prepare the destination PostgreSQL table."""
+    update_status(job_id, message="Preparing destination table...")
+    drop_table = bool(pg_config.get("drop_table", False))
+    primary_key = pg_config.get("primary_key")
+    if drop_table:
+        log(job_id, f"Dropping table {target_table} if exists...")
+    if not loader.create_table(
+        target_table,
+        bq_schema=bq_schema,
+        primary_key=primary_key,
+        drop_if_exists=drop_table,
+    ):
+        raise RuntimeError(f"Failed to create destination table {target_table}")
+    log(job_id, f"Table {target_table} ready")
+
+
+def _build_migration_query(
+    table_ref: str, where_clause: str | None, row_limit: int | None
+) -> str:
+    """Build the BigQuery SQL query for extraction."""
+    query = f"SELECT * FROM `{table_ref}`"
+    if where_clause:
+        query += f" WHERE {where_clause}"
+    if row_limit is not None:
+        query += f" LIMIT {row_limit}"
+    return query
+
+
+def _resolve_resume_offset(
+    job_id: str, bq_config: dict, checkpoint_mgr: CheckpointManager
+) -> int:
+    """Look up prior extraction offset when resuming a job."""
+    resume_job_id = bq_config.get("resume_from_job_id")
+    if not resume_job_id:
+        return 0
+    recovery = checkpoint_mgr.get_recovery_point(f"extraction_{resume_job_id}")
+    if recovery and "offset" in recovery:
+        start_index = int(recovery["offset"])
+        log(job_id, f"Resuming extraction from offset {start_index:,}")
+        return start_index
+    return 0
+
+
 def run_migration(job_id: str, job_config: dict) -> None:
     """Execute migration with job-isolated resilience, schema inference, and cleanup."""
     loader = None
@@ -491,15 +665,11 @@ def run_migration(job_id: str, job_config: dict) -> None:
         log(job_id, f"Starting migration job {job_id}")
         update_status(job_id, message="Initializing components...")
 
-        credentials = job_config["credentials"]
         bq_config = job_config["bigquery"]
         pg_config = job_config["postgres"]
-
-        project_id = bq_config["project_id"]
-        dataset = bq_config["dataset"]
-        table = bq_config["table"]
-        table_ref = _build_bq_table_ref(project_id, dataset, table)
-
+        table_ref = _build_bq_table_ref(
+            bq_config["project_id"], bq_config["dataset"], bq_config["table"]
+        )
         where_clause = bq_config.get("where_clause")
         if not _validate_where_clause(where_clause):
             raise ValueError("WHERE clause contains forbidden SQL patterns")
@@ -507,7 +677,6 @@ def run_migration(job_id: str, job_config: dict) -> None:
         row_limit = _parse_row_limit(bq_config.get("row_limit"))
         target_table = validate_pg_identifier(pg_config.get("table", "patents"))
 
-        # Job-isolated resilience and checkpoint instances
         checkpoint_mgr = CheckpointManager()
         dlq = DeadLetterQueue(dlq_dir="dlq")
         extractor = BigQueryExtractor(
@@ -516,39 +685,24 @@ def run_migration(job_id: str, job_config: dict) -> None:
             dlq=dlq,
             checkpoint_mgr=checkpoint_mgr,
         )
-        if not extractor.connect(credentials_info=credentials, project_id=project_id):
+        if not extractor.connect(
+            credentials_info=job_config["credentials"],
+            project_id=bq_config["project_id"],
+        ):
             raise RuntimeError("Failed to connect to BigQuery")
 
-        # Determine schema and row count
         table_meta = extractor.get_table_metadata(table_ref)
-        bq_schema = table_meta.get("schema") or None
-
-        query = f"SELECT * FROM `{table_ref}`"
-        if where_clause:
-            query += f" WHERE {where_clause}"
-        if row_limit is not None:
-            query += f" LIMIT {row_limit}"
+        query = _build_migration_query(table_ref, where_clause, row_limit)
         log(job_id, f"Query: {query}")
 
-        if where_clause:
-            count_query = f"SELECT COUNT(*) as count FROM `{table_ref}` WHERE {where_clause}"
-            result = extractor.client.query(count_query).result()
-            total_rows = int(list(result)[0]["count"])
-        else:
-            total_rows = int(table_meta.get("num_rows") or 0)
-
-        if row_limit is not None:
-            total_rows = min(total_rows, row_limit) if total_rows > 0 else row_limit
-        elif total_rows > config.MAX_ROWS_PER_RUN:
-            total_rows = config.MAX_ROWS_PER_RUN
-
+        total_rows = _resolve_total_rows(
+            extractor, table_ref, table_meta, where_clause, row_limit
+        )
         log(job_id, f"Total rows targeted: {total_rows:,}")
 
-        # Create PostgreSQL loader using escaped URL
         log(job_id, "Connecting to PostgreSQL...")
-        pg_url = _build_pg_sqlalchemy_url(pg_config)
         loader = PostgresLoader(
-            connection_string=pg_url,
+            connection_string=_build_pg_sqlalchemy_url(pg_config),
             retry_policy=RetryPolicy(max_retries=3, initial_delay=2),
             circuit_breaker=CircuitBreaker(failure_threshold=5, recovery_timeout=60),
             dlq=dlq,
@@ -557,58 +711,28 @@ def run_migration(job_id: str, job_config: dict) -> None:
         if loader.engine is None:
             raise RuntimeError("Failed to connect to PostgreSQL")
 
-        update_status(job_id, message="Preparing destination table...")
-        drop_table = bool(pg_config.get("drop_table", False))
-        primary_key = pg_config.get("primary_key")
-        if drop_table:
-            log(job_id, f"Dropping table {target_table} if exists...")
-        if not loader.create_table(
-            target_table,
-            bq_schema=bq_schema,
-            primary_key=primary_key,
-            drop_if_exists=drop_table,
-        ):
-            raise RuntimeError(f"Failed to create destination table {target_table}")
-        log(job_id, f"Table {target_table} ready")
+        _setup_destination_table(
+            job_id, loader, target_table, table_meta.get("schema") or None, pg_config
+        )
 
         transformer = DataTransformer(dlq=dlq, checkpoint_mgr=checkpoint_mgr)
-        enable_validation = bool(bq_config.get("enable_validation", False))
-        enable_cleaning = bool(bq_config.get("enable_cleaning", False))
-
         chunk_size = min(
             int(bq_config.get("chunk_size") or config.DEFAULT_CHUNK_SIZE),
             config.DEFAULT_CHUNK_SIZE,
         )
-
-        # Resume offset if resuming from a prior checkpoint
-        start_index = 0
-        resume_job_id = bq_config.get("resume_from_job_id")
-        if resume_job_id:
-            recovery = checkpoint_mgr.get_recovery_point(f"extraction_{resume_job_id}")
-            if recovery and "offset" in recovery:
-                start_index = int(recovery["offset"])
-                log(job_id, f"Resuming extraction from offset {start_index:,}")
+        start_index = _resolve_resume_offset(job_id, bq_config, checkpoint_mgr)
 
         update_status(job_id, message="Extracting data from BigQuery...")
-        if not where_clause:
-            chunk_iter = extractor.extract_table_rows(
-                table_ref,
-                chunk_size=chunk_size,
-                max_results=row_limit or config.MAX_ROWS_PER_RUN,
-                job_id=job_id,
-                start_index=start_index,
-            )
-        else:
-            chunk_iter = extractor.extract(
-                query,
-                chunk_size=chunk_size,
-                job_id=job_id,
-                start_index=start_index,
-            )
+        chunk_iter = _build_chunk_iterator(
+            extractor, table_ref, query, where_clause, row_limit, chunk_size, start_index, job_id
+        )
 
         total_extracted = 0
         total_loaded = 0
         total_failed = 0
+        enable_cleaning = bool(bq_config.get("enable_cleaning", False))
+        enable_validation = bool(bq_config.get("enable_validation", False))
+        primary_key = pg_config.get("primary_key")
 
         for chunk_num, df_chunk in chunk_iter:
             remaining = config.MAX_ROWS_PER_RUN - total_extracted
@@ -621,40 +745,21 @@ def run_migration(job_id: str, job_config: dict) -> None:
             if len(df_chunk) > remaining:
                 df_chunk = df_chunk.iloc[:remaining]
 
-            log(job_id, f"Processing chunk {chunk_num} ({len(df_chunk)} rows)")
-
-            try:
-                if enable_cleaning or enable_validation:
-                    pipeline_res = transformer.process_pipeline(
-                        df_chunk,
-                        clean=enable_cleaning,
-                        validate=enable_validation,
-                        deduplicate=enable_cleaning,
-                        fill_strategy="none",
-                        job_id=job_id,
-                    )
-                    df_chunk = pipeline_res["data"]
-
-                success = loader.load_dataframe(
-                    df_chunk,
-                    target_table,
-                    if_exists="append",
-                    conflict_key=primary_key,
-                    job_id=job_id,
-                )
-
-                if success:
-                    total_loaded += len(df_chunk)
-                    log(job_id, f"Chunk {chunk_num} loaded successfully")
-                else:
-                    total_failed += len(df_chunk)
-                    log(job_id, f"Chunk {chunk_num} failed to load")
-
-            except Exception as e:
-                total_failed += len(df_chunk)
-                log(job_id, f"Error loading chunk {chunk_num}: {scrub_text(str(e))}")
-
+            loaded, failed = _process_migration_chunk(
+                job_id,
+                chunk_num,
+                df_chunk,
+                target_table,
+                primary_key,
+                enable_cleaning,
+                enable_validation,
+                transformer,
+                loader,
+            )
+            total_loaded += loaded
+            total_failed += failed
             total_extracted += len(df_chunk)
+
             progress = (
                 min(99, int((total_extracted / total_rows) * 100))
                 if total_rows > 0
@@ -669,33 +774,7 @@ def run_migration(job_id: str, job_config: dict) -> None:
                 message=f"Processing... {total_loaded:,} rows loaded",
             )
 
-        if total_failed > 0:
-            err_msg = (
-                f"Migration finished with {total_failed:,} failed rows "
-                f"({total_loaded:,} loaded)"
-            )
-            log(job_id, f"ERROR: {err_msg}")
-            update_status(
-                job_id,
-                status="failed",
-                progress=100,
-                rows_extracted=total_extracted,
-                rows_loaded=total_loaded,
-                rows_failed=total_failed,
-                message=err_msg,
-                error=err_msg,
-            )
-        else:
-            log(job_id, f"Migration complete! Loaded {total_loaded:,} rows")
-            update_status(
-                job_id,
-                status="completed",
-                progress=100,
-                rows_extracted=total_extracted,
-                rows_loaded=total_loaded,
-                rows_failed=total_failed,
-                message=f"Migration complete! {total_loaded:,} rows loaded",
-            )
+        _finalize_migration(job_id, total_extracted, total_loaded, total_failed)
 
     except Exception as e:
         safe_err = scrub_text(str(e))

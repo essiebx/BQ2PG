@@ -2,8 +2,6 @@
 
 import pytest
 
-from unittest.mock import MagicMock, patch
-
 from src.pipeline.checkpoint_manager import CheckpointManager
 from src.resilience.dead_letter_queue import DeadLetterQueue
 

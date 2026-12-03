@@ -1,10 +1,11 @@
 """Minimal tracing support (No dependencies)."""
 
-import logging
-from typing import Optional, Dict, Any
 from contextlib import contextmanager
+import logging
+from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
+
 
 class Tracer:
     """NOOP tracer (OpenTelemetry disabled)."""
@@ -23,13 +24,21 @@ class Tracer:
 
     def trace_function(self, func_name: str, **attributes):
         """NOOP function decorator."""
+
         def decorator(func):
             def wrapper(*args, **kwargs):
                 return func(*args, **kwargs)
+
             return wrapper
+
         return decorator
 
-    def add_span_event(self, span_name: str, event_name: str, attributes: Optional[Dict] = None) -> None:
+    def add_span_event(
+        self,
+        span_name: str,
+        event_name: str,
+        attributes: Optional[Dict] = None,
+    ) -> None:
         pass
 
     def get_spans_summary(self) -> Dict[str, Any]:

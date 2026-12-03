@@ -55,6 +55,59 @@ class DataTransformer:
         self.transformations[name] = func
         self.structured_logger.info(f"Registered transformation: {name}")
 
+    def _deduplicate_df(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Drop duplicate rows, falling back to hashable columns when arrays/dicts exist."""
+        try:
+            return df.drop_duplicates()
+        except TypeError:
+            hashable_cols = [
+                c
+                for c in df.columns
+                if not df[c].apply(lambda x: isinstance(x, (list, dict))).any()
+            ]
+            return df.drop_duplicates(subset=hashable_cols) if hashable_cols else df.copy()
+
+    def _fill_nulls_median_empty(self, df_clean: pd.DataFrame) -> None:
+        """Fill nulls with median for numeric columns and empty string for string columns."""
+        for col in df_clean.columns:
+            if not df_clean[col].isna().any():
+                continue
+            null_count = int(df_clean[col].isna().sum())
+            if pd.api.types.is_numeric_dtype(df_clean[col]):
+                median_val = df_clean[col].median()
+                if pd.notna(median_val):
+                    df_clean[col] = df_clean[col].fillna(median_val)
+                strategy_used = "median"
+            elif pd.api.types.is_string_dtype(df_clean[col]) or df_clean[col].dtype == "object":
+                df_clean[col] = df_clean[col].fillna("")
+                strategy_used = "empty"
+            else:
+                continue
+
+            self.structured_logger.info(
+                f"Filled nulls in {col}",
+                null_count=null_count,
+                strategy=strategy_used,
+            )
+
+    def _apply_type_mappings(self, df_clean: pd.DataFrame) -> None:
+        """Apply configured target dtypes to matching columns."""
+        for col, dtype in config.TYPE_MAPPINGS.items():
+            if col not in df_clean.columns:
+                continue
+            try:
+                if str(dtype).startswith("datetime"):
+                    df_clean[col] = pd.to_datetime(df_clean[col], errors="coerce")
+                else:
+                    df_clean[col] = df_clean[col].astype(dtype)
+            except Exception as e:
+                self.structured_logger.warning(
+                    f"Type conversion failed for {col}",
+                    column=col,
+                    target_type=dtype,
+                    error=str(e),
+                )
+
     @timer
     def clean_data(
         self,
@@ -75,23 +128,7 @@ class DataTransformer:
                 self.structured_logger.info("Starting data cleaning")
                 original_rows = len(df)
 
-                if deduplicate:
-                    try:
-                        df_clean = df.drop_duplicates()
-                    except TypeError:
-                        # Unhashable array/dict columns
-                        hashable_cols = [
-                            c
-                            for c in df.columns
-                            if not df[c].apply(lambda x: isinstance(x, (list, dict))).any()
-                        ]
-                        df_clean = (
-                            df.drop_duplicates(subset=hashable_cols)
-                            if hashable_cols
-                            else df.copy()
-                        )
-                else:
-                    df_clean = df.copy()
+                df_clean = self._deduplicate_df(df) if deduplicate else df.copy()
 
                 duplicates_removed = original_rows - len(df_clean)
                 if duplicates_removed > 0:
@@ -101,45 +138,9 @@ class DataTransformer:
                     )
 
                 if fill_strategy == "median_empty":
-                    for col in df_clean.columns:
-                        if df_clean[col].isna().any():
-                            null_count = int(df_clean[col].isna().sum())
-                            if pd.api.types.is_numeric_dtype(df_clean[col]):
-                                median_val = df_clean[col].median()
-                                if pd.notna(median_val):
-                                    df_clean[col] = df_clean[col].fillna(median_val)
-                                strategy_used = "median"
-                            elif (
-                                pd.api.types.is_string_dtype(df_clean[col])
-                                or df_clean[col].dtype == "object"
-                            ):
-                                df_clean[col] = df_clean[col].fillna("")
-                                strategy_used = "empty"
-                            else:
-                                continue
+                    self._fill_nulls_median_empty(df_clean)
 
-                            self.structured_logger.info(
-                                f"Filled nulls in {col}",
-                                null_count=null_count,
-                                strategy=strategy_used,
-                            )
-
-                for col, dtype in config.TYPE_MAPPINGS.items():
-                    if col in df_clean.columns:
-                        try:
-                            if str(dtype).startswith("datetime"):
-                                df_clean[col] = pd.to_datetime(
-                                    df_clean[col], errors="coerce"
-                                )
-                            else:
-                                df_clean[col] = df_clean[col].astype(dtype)
-                        except Exception as e:
-                            self.structured_logger.warning(
-                                f"Type conversion failed for {col}",
-                                column=col,
-                                target_type=dtype,
-                                error=str(e),
-                            )
+                self._apply_type_mappings(df_clean)
 
                 self.structured_logger.info(
                     "Data cleaning complete",
