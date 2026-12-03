@@ -1,5 +1,5 @@
 #  BlueQuery: Migration Tool
-<img width="1887" height="931" alt="image" src="https://github.com/user-attachments/assets/41733c18-8a98-487e-8495-5657b6154dc7" />
+![BlueQuery Web UI](frontend/BQPR.png)
 
 
 
@@ -87,10 +87,14 @@ The BlueQuery pipeline is designed for enterprise-scale migration, limited only 
 ### 6.2 Setup & Execution
 ```bash
 # Initialize Environment
+# 1. Create the virtual environment (only needed once)
 python3 -m venv .venv
+
+# 2. Activate it in your current shell
+source .venv/bin/activate
 ./.venv/bin/pip install -r requirements.txt
 
-# Start the API Server in background (Recommended)
+# Start the API Server in background
 nohup ./.venv/bin/python api/server.py > api.log 2>&1 & echo $! > api.pid
 ```
 Access the Web UI at: **`http://localhost:5000`**
